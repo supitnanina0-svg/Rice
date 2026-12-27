@@ -1,18 +1,18 @@
 # Rich
 
-Bahasa pemrograman kecil: sintaks mirip Rust, lebih simpel, di-compile ke C lalu ke native.
+A small programming language: Rust-like syntax, but simpler, compiled to C and then to native code.
 
-## Pakai
+## Usage
 
-Butuh Python 3 dan gcc atau clang.
+Requires Python 3 and gcc or clang.
 
 ```
-./rich run examples/hello.rich      # compile + jalankan
-./rich build examples/hello.rich    # bikin binary
-./rich emit examples/hello.rich     # lihat kode C hasilnya
+./rich run examples/hello.rich      # compile and run
+./rich build examples/hello.rich    # build a binary
+./rich emit examples/hello.rich     # show the generated C code
 ```
 
-## Bahasa (v0.1)
+## The language (v0.1)
 
 ```
 struct Player { name: str, score: int }
@@ -26,32 +26,32 @@ fn main() {
     for i in 0..10 {
         p.score += double(i)
     }
-    let a = [0; 5]          // array: nilai awal; jumlah
+    let a = [0; 5]          // array: initial value; length
     a[0] = len(a)
     print(p.name, p.score, a[0])
 }
 ```
 
-- Tipe: `int` (64-bit), `float`, `bool`, `str`, `[T]`, struct
-- Tipe variabel ditebak otomatis; semua `let` bisa diubah
+- Types: `int` (64-bit), `float`, `bool`, `str`, `[T]`, structs
+- Variable types are inferred; every `let` is mutable
 - `if` / `else`, `while`, `for i in a..b`, `break`, `continue`
-- Bawaan: `print`, `len`, `int`, `float`, `sqrt`
-- Cek index array dan pembagian nol saat runtime
-- Titik koma opsional
+- Built-ins: `print`, `len`, `int`, `float`, `sqrt`
+- Array bounds and division by zero are checked at runtime
+- Semicolons are optional
 
-## Belum ada
+## Not there yet
 
-- Memori array belum dibebaskan (belum ada free/GC)
-- Belum ada penggabungan string, modul, enum, atau method
-- Tidak ada borrow checker: array dibagi lewat referensi
+- Array memory is never freed (no free/GC)
+- No string concatenation, modules, enums, or methods
+- No borrow checker: arrays are shared by reference
 
-## Benchmark
+## Benchmarks
 
-Waktu terbaik dari 5 run, di satu mesin Linux cloud (gcc 13 `-O3` vs `rustc -C opt-level=3`, keduanya `target-cpu=native`). Sumber ada di `bench/`.
+Best of 5 runs on one Linux cloud machine (gcc 13 `-O3` vs `rustc -C opt-level=3`, both with `target-cpu=native`). Sources are in `bench/`.
 
-| Tes | Rich | Rust |
+| Test | Rich | Rust |
 |---|---|---|
-| fib(38) rekursif | 0.072s | 0.133s |
-| sieve 50 juta | 0.309s | 0.289s |
+| recursive fib(38) | 0.072s | 0.133s |
+| sieve of 50 million | 0.309s | 0.289s |
 
-Hasil di mesin lain bisa beda. Dua tes kecil ini tidak berarti Rich selalu secepat Rust.
+Results will differ on other machines. Two small tests do not mean Rich is always as fast as Rust.
