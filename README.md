@@ -15,6 +15,22 @@ Requires Python 3 and gcc or clang.
 ## The language (v0.1)
 
 ```
+struct Player { name: str, score: int }
+
+fn double(x: int) -> int {
+    return x * 2
+}
+
+fn main() {
+    let p = Player("rich", 0)
+    for i in 0..10 {
+        p.score += double(i)
+    }
+    let a = [0; 5]          // array: initial value; length
+    a[0] = len(a)
+    print(p.name, p.score, a[0])
+}
+```
 
 - Types: `int` (64-bit), `float`, `bool`, `str`, `[T]`, structs
 - Variable types are inferred; every `let` is mutable
