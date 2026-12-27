@@ -1,0 +1,544 @@
+#!/usr/bin/env python3
+"""Rich v0.1 compiler: .rich -> C -> native binary.
+usage: rich run file.rich | rich build file.rich [-o out] | rich emit file.rich
+"""
+import os, re, shutil, subprocess, sys, tempfile
+
+
+class RichError(Exception):
+    def __init__(self, line, msg):
+        super().__init__(f"line {line}: {msg}")
+
+
+# ---------- lexer ----------
+TOKEN = re.compile(r"""
+ (?P<ws>[ \t\r]+|//[^\n]*)|(?P<nl>\n)
+|(?P<float>\d+\.\d+)|(?P<int>\d+)
+|(?P<str>"(?:\\[nt"\\]|[^"\\\n])*")
+|(?P<id>[A-Za-z_]\w*)
+|(?P<op>\.\.|->|==|!=|<=|>=|&&|\|\||\+=|-=|\*=|/=|[-+*/%<>=!(){}\[\],:;.])
+""", re.X)
+
+
+def lex(src):
+    toks, pos, line, nl = [], 0, 1, False
+    while pos < len(src):
+        m = TOKEN.match(src, pos)
+        if not m:
+            raise RichError(line, f"unexpected character {src[pos]!r}")
+        kind, pos = m.lastgroup, m.end()
+        if kind == "nl":
+            line, nl = line + 1, True
+        elif kind != "ws":
+            toks.append((kind, m.group(), line, nl))
+            nl = False
+    toks.append(("eof", "", line, True))
+    return toks
+
+
+# ---------- parser ----------
+PREC = [["||"], ["&&"], ["==", "!="], ["<", ">", "<=", ">="], ["+", "-"], ["*", "/", "%"]]
+
+
+class Parser:
+    def __init__(self, toks):
+        self.t, self.i = toks, 0
+
+    @property
+    def tok(self):
+        return self.t[self.i]
+
+    def next(self):
+        self.i += 1
+        return self.t[self.i - 1]
+
+    def eat(self, text):
+        if self.tok[1] == text and self.tok[0] != "str":
+            return self.next()
+
+    def need(self, text):
+        return self.eat(text) or self.fail(f"expected '{text}', got '{self.tok[1] or 'end of file'}'")
+
+    def fail(self, msg):
+        raise RichError(self.tok[2], msg)
+
+    def name(self):
+        if self.tok[0] != "id":
+            self.fail(f"expected a name, got '{self.tok[1]}'")
+        return self.next()[1]
+
+    def type(self):
+        if self.eat("["):
+            inner = self.type()
+            self.need("]")
+            return f"[{inner}]"
+        return self.name()
+
+    def items(self, close, fn):
+        out = []
+        while not self.eat(close):
+            out.append(fn())
+            if not self.eat(","):
+                self.need(close)
+                break
+        return out
+
+    def param(self):
+        n = self.name()
+        self.need(":")
+        return n, self.type()
+
+    def program(self):
+        structs, funcs = [], []
+        while self.tok[0] != "eof":
+            line = self.tok[2]
+            if self.eat("struct"):
+                n = self.name()
+                self.need("{")
+                structs.append((n, self.items("}", self.param), line))
+            elif self.eat("fn"):
+                n = self.name()
+                self.need("(")
+                params = self.items(")", self.param)
+                ret = self.type() if self.eat("->") else "void"
+                funcs.append((n, params, ret, self.block(), line))
+            else:
+                self.fail("only 'fn' and 'struct' are allowed at top level")
+        return structs, funcs
+
+    def block(self):
+        self.need("{")
+        out = []
+        while not self.eat("}"):
+            out.append(self.stmt())
+            self.eat(";")
+        return out
+
+    def stmt(self):
+        line = self.tok[2]
+        if self.eat("let"):
+            n = self.name()
+            ty = self.type() if self.eat(":") else None
+            self.need("=")
+            return ("let", line, n, ty, self.expr())
+        if self.eat("if"):
+            return self.if_(line)
+        if self.eat("while"):
+            return ("while", line, self.expr(), self.block())
+        if self.eat("for"):
+            n = self.name()
+            self.need("in")
+            a = self.expr()
+            self.need("..")
+            b = self.expr()
+            return ("for", line, n, a, b, self.block())
+        if self.eat("return"):
+            empty = self.tok[3] or self.tok[1] in ("}", ";")
+            return ("return", line, None if empty else self.expr())
+        if self.tok[1] in ("break", "continue"):
+            return (self.next()[1], line)
+        e = self.expr()
+        for op in ("=", "+=", "-=", "*=", "/="):
+            if self.eat(op):
+                return ("assign", line, e, op, self.expr())
+        return ("expr", line, e)
+
+    def if_(self, line):
+        cond, then, other = self.expr(), self.block(), []
+        if self.eat("else"):
+            l2 = self.tok[2]
+            other = [self.if_(l2)] if self.eat("if") else self.block()
+        return ("if", line, cond, then, other)
+
+    def expr(self, level=0):
+        if level == len(PREC):
+            return self.unary()
+        left = self.expr(level + 1)
+        # an operator at the start of a new line begins a new statement
+        while self.tok[0] == "op" and self.tok[1] in PREC[level] and not self.tok[3]:
+            op = self.next()
+            left = ("bin", op[2], op[1], left, self.expr(level + 1))
+        return left
+
+    def unary(self):
+        if self.tok[1] in ("-", "!") and self.tok[0] == "op":
+            op = self.next()
+            return ("un", op[2], op[1], self.unary())
+        e = self.atom()
+        while True:
+            line = self.tok[2]
+            if not self.tok[3] and self.eat("["):
+                e = ("index", line, e, self.expr())
+                self.need("]")
+            elif self.eat("."):
+                e = ("field", line, e, self.name())
+            else:
+                return e
+
+    def atom(self):
+        kind, text, line, _ = self.tok
+        if kind in ("int", "float", "str"):
+            self.next()
+            return (kind, line, text)
+        if text in ("true", "false"):
+            self.next()
+            return ("bool", line, text)
+        if self.eat("("):
+            e = self.expr()
+            self.need(")")
+            return e
+        if self.eat("["):
+            val = self.expr()
+            self.need(";")
+            n = self.expr()
+            self.need("]")
+            return ("array", line, val, n)
+        n = self.name()
+        if not self.tok[3] and self.eat("("):
+            return ("call", line, n, self.items(")", self.expr))
+        return ("var", line, n)
+
+
+# ---------- type check + C codegen ----------
+PRELUDE = r"""#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#include <math.h>
+static void rich_panic(int line, const char *msg) {
+    fflush(stdout);
+    fprintf(stderr, "rich panic (line %d): %s\n", line, msg);
+    exit(1);
+}
+static inline int64_t rich_div(int64_t a, int64_t b, int line) {
+    if (b == 0) rich_panic(line, "division by zero");
+    return b == -1 ? (int64_t)(0 - (uint64_t)a) : a / b;
+}
+static inline int64_t rich_mod(int64_t a, int64_t b, int line) {
+    if (b == 0) rich_panic(line, "division by zero");
+    return b == -1 ? 0 : a % b;
+}
+"""
+BASE = {"int": "int64_t", "float": "double", "bool": "bool", "str": "const char *", "void": "void"}
+BUILTINS = {"print", "len", "int", "float", "sqrt"}
+
+
+class Compiler:
+    def __init__(self, structs, funcs):
+        self.structs, self.funcs, self.arrays = {}, {}, []
+        for n, fields, line in structs:
+            if n in BASE or n in BUILTINS or n in self.structs:
+                raise RichError(line, f"name '{n}' is already taken")
+            if len(dict(fields)) != len(fields) or not fields:
+                raise RichError(line, f"struct '{n}' needs unique fields, at least one")
+            for _, ty in fields:
+                self.ctype(ty, line)  # struct fields must use types declared earlier
+            self.structs[n] = dict(fields)
+        for f in funcs:
+            n, line = f[0], f[4]
+            if n in BUILTINS or n in self.structs or n in self.funcs:
+                raise RichError(line, f"name '{n}' is already taken")
+            self.funcs[n] = f
+        self.count = 0
+
+    def ctype(self, ty, line):
+        if ty in BASE:
+            return BASE[ty]
+        if ty.startswith("["):
+            elem = ty[1:-1]
+            self.ctype(elem, line)
+            if elem == "void":
+                raise RichError(line, "array of void is not allowed")
+            if ty not in self.arrays:
+                self.arrays.append(ty)
+            return f"A{self.arrays.index(ty)}"
+        if ty in self.structs:
+            return f"S_{ty}"
+        raise RichError(line, f"unknown type '{ty}'")
+
+    def expect(self, want, got, line):
+        if want != got:
+            raise RichError(line, f"type mismatch: expected {want}, got {got}")
+
+    def lookup(self, name, line):
+        for scope in reversed(self.scopes):
+            if name in scope:
+                return scope[name]
+        raise RichError(line, f"unknown variable '{name}'")
+
+    def declare(self, name, ty, line):
+        if name in self.scopes[-1]:
+            raise RichError(line, f"'{name}' is already declared here")
+        self.count += 1
+        cname = f"v_{name}_{self.count}"
+        self.scopes[-1][name] = (ty, cname)
+        return cname
+
+    def expr(self, e):
+        """returns (type, c_code)"""
+        kind, line = e[0], e[1]
+        if kind == "int":
+            if int(e[2]) >= 2**63:
+                raise RichError(line, "integer is too big")
+            return "int", f"INT64_C({int(e[2])})"
+        if kind == "float":
+            return "float", e[2]
+        if kind == "str":
+            return "str", e[2].replace("?", "\\?")
+        if kind == "bool":
+            return "bool", e[2]
+        if kind == "var":
+            return self.lookup(e[2], line)
+        if kind == "un":
+            ty, c = self.expr(e[3])
+            if (e[2] == "!" and ty != "bool") or (e[2] == "-" and ty not in ("int", "float")):
+                raise RichError(line, f"cannot use '{e[2]}' on {ty}")
+            return ty, f"({e[2]}{c})"
+        if kind == "bin":
+            op = e[2]
+            (a, x), (b, y) = self.expr(e[3]), self.expr(e[4])
+            self.expect(a, b, line)
+            if op in ("&&", "||"):
+                self.expect("bool", a, line)
+                return "bool", f"({x} {op} {y})"
+            if op in ("==", "!="):
+                if a == "str":
+                    return "bool", f"(strcmp({x}, {y}) {op} 0)"
+                if a not in ("int", "float", "bool"):
+                    raise RichError(line, f"cannot compare {a}")
+                return "bool", f"({x} {op} {y})"
+            if a not in ("int", "float"):
+                raise RichError(line, f"cannot use '{op}' on {a}")
+            if op in ("<", ">", "<=", ">="):
+                return "bool", f"({x} {op} {y})"
+            if a == "int" and op in "/%":
+                return "int", f"rich_{'div' if op == '/' else 'mod'}({x}, {y}, {line})"
+            if a == "float" and op == "%":
+                return "float", f"fmod({x}, {y})"
+            return a, f"({x} {op} {y})"
+        if kind == "index":
+            a, x = self.expr(e[2])
+            i, y = self.expr(e[3])
+            if not a.startswith("["):
+                raise RichError(line, f"cannot index {a}")
+            self.expect("int", i, line)
+            return a[1:-1], f"(*{self.ctype(a, line)}_at({x}, {y}, {line}))"
+        if kind == "field":
+            s, x = self.expr(e[2])
+            if e[3] not in self.structs.get(s, {}):
+                raise RichError(line, f"{s} has no field '{e[3]}'")
+            return self.structs[s][e[3]], f"{x}.f_{e[3]}"
+        if kind == "array":
+            ty, val = self.expr(e[2])
+            n, count = self.expr(e[3])
+            self.expect("int", n, line)
+            arr = f"[{ty}]"
+            return arr, f"{self.ctype(arr, line)}_new({count}, {val}, {line})"
+        return self.call(line, e[2], e[3])
+
+    def call(self, line, name, args):
+        vals = [self.expr(a) for a in args]
+        if name == "print":
+            raise RichError(line, "print cannot be used as a value")
+        if name in BUILTINS:
+            if len(vals) != 1:
+                raise RichError(line, f"{name}() takes 1 argument")
+            ty, c = vals[0]
+            if name == "len" and ty.startswith("["):
+                return "int", f"({c}).len"
+            if name in ("int", "float") and ty in ("int", "float"):
+                return name, f"(({BASE[name]})({c}))"
+            if name == "sqrt" and ty == "float":
+                return "float", f"sqrt({c})"
+            raise RichError(line, f"{name}() cannot take {ty}")
+        if name in self.structs:
+            want, ret, head = list(self.structs[name].values()), name, f"(S_{name}){{"
+            tail = "}"
+        elif name in self.funcs:
+            f = self.funcs[name]
+            want, ret, head, tail = [t for _, t in f[1]], f[2], f"r_{name}(", ")"
+        else:
+            raise RichError(line, f"unknown function '{name}'")
+        if len(want) != len(vals):
+            raise RichError(line, f"{name}() takes {len(want)} argument(s), got {len(vals)}")
+        for w, (g, _) in zip(want, vals):
+            self.expect(w, g, line)
+        return ret, head + ", ".join(c for _, c in vals) + tail
+
+    def print_(self, line, args):
+        out = []
+        for i, a in enumerate(args):
+            ty, c = self.expr(a)
+            if i:
+                out.append('putchar(\' \');')
+            if ty == "int":
+                out.append(f'printf("%lld", (long long)({c}));')
+            elif ty == "float":
+                out.append(f'printf("%.10g", {c});')
+            elif ty == "bool":
+                out.append(f'fputs(({c}) ? "true" : "false", stdout);')
+            elif ty == "str":
+                out.append(f"fputs({c}, stdout);")
+            else:
+                raise RichError(line, f"cannot print {ty}")
+        return " ".join(out + ["putchar('\\n');"])
+
+    def block(self, stmts):
+        self.scopes.append({})
+        out = "{\n" + "".join(self.stmt(s) + "\n" for s in stmts) + "}"
+        self.scopes.pop()
+        return out
+
+    def cond(self, e):
+        ty, c = self.expr(e)
+        self.expect("bool", ty, e[1])
+        return c
+
+    def stmt(self, s):
+        kind, line = s[0], s[1]
+        if kind == "let":
+            ty, c = self.expr(s[4])
+            if s[3]:
+                self.expect(s[3], ty, line)
+            if ty == "void":
+                raise RichError(line, "this function returns nothing")
+            return f"{self.ctype(ty, line)} {self.declare(s[2], ty, line)} = {c};"
+        if kind == "assign":
+            target, op = s[2], s[3]
+            root = target
+            while root[0] in ("field", "index"):
+                if root[0] == "index":
+                    break
+                root = root[2]
+            if root[0] not in ("var", "index"):
+                raise RichError(line, "cannot assign to this")
+            if op != "=":
+                s = ("assign", line, target, "=", ("bin", line, op[0], target, s[4]))
+                if target[0] != "var" and "call" in repr(target):
+                    raise RichError(line, f"'{op}' target cannot contain a function call")
+            a, x = self.expr(target)
+            b, y = self.expr(s[4])
+            self.expect(a, b, line)
+            return f"{x} = {y};"
+        if kind == "if":
+            return f"if ({self.cond(s[2])}) {self.block(s[3])} else {self.block(s[4])}"
+        if kind == "while":
+            c = self.cond(s[2])
+            self.loops += 1
+            body = self.block(s[3])
+            self.loops -= 1
+            return f"while ({c}) {body}"
+        if kind == "for":
+            (a, x), (b, y) = self.expr(s[3]), self.expr(s[4])
+            self.expect("int", a, line)
+            self.expect("int", b, line)
+            self.scopes.append({})
+            v = self.declare(s[2], "int", line)
+            self.loops += 1
+            body = self.block(s[5])
+            self.loops -= 1
+            self.scopes.pop()
+            # hidden counter: assigning to the loop variable cannot break the loop
+            return (f"for (int64_t k_{v} = {x}, e_{v} = {y}; k_{v} < e_{v}; k_{v}++) "
+                    f"{{ int64_t {v} = k_{v}; {body} }}")
+        if kind == "return":
+            if s[2] is None:
+                self.expect(self.ret, "void", line)
+                return "return;"
+            ty, c = self.expr(s[2])
+            self.expect(self.ret, ty, line)
+            return f"return {c};"
+        if kind in ("break", "continue"):
+            if not self.loops:
+                raise RichError(line, f"'{kind}' outside a loop")
+            return f"{kind};"
+        e = s[2]
+        if e[0] == "call" and e[2] == "print":
+            return self.print_(line, e[3])
+        return f"(void)({self.expr(e)[1]});"
+
+    def returns(self, stmts):
+        return any(s[0] == "return" or (s[0] == "if" and self.returns(s[3]) and self.returns(s[4]))
+                   for s in stmts)
+
+    def signature(self, f):
+        name, params, ret, _, line = f
+        ps = ", ".join(f"{self.ctype(t, line)} {self.scopes[-1][n][1] if self.scopes else ''}"
+                       for n, t in params) or "void"
+        return f"static {self.ctype(ret, line)} r_{name}({ps})"
+
+    def compile(self):
+        main = self.funcs.get("main")
+        if not main or main[1] or main[2] != "void":
+            raise RichError(1, "program needs 'fn main()' with no arguments or return type")
+        self.scopes, protos, bodies = [], [], []
+        for f in self.funcs.values():
+            name, params, ret, body, line = f
+            protos.append(self.signature(f) + ";")
+            self.scopes, self.ret, self.loops = [{}], ret, 0
+            for n, t in params:
+                self.declare(n, t, line)
+            if ret != "void" and not self.returns(body):
+                raise RichError(line, f"'{name}' must return {ret} on every path")
+            bodies.append(f"{self.signature(f)} {self.block(body)}")
+            self.scopes = []
+        decls = [f"typedef struct S_{n} S_{n};" for n in self.structs]
+        for i, ty in enumerate(self.arrays):
+            elem = self.ctype(ty[1:-1], 0)
+            decls.append(f"typedef struct {{ {elem} *data; int64_t len; }} A{i};")
+        for n, fields in self.structs.items():
+            body = " ".join(f"{self.ctype(t, 0)} f_{k};" for k, t in fields.items())
+            decls.append(f"struct S_{n} {{ {body} }};")
+        for i, ty in enumerate(self.arrays):
+            elem = self.ctype(ty[1:-1], 0)
+            decls.append(f"""static A{i} A{i}_new(int64_t n, {elem} v, int line) {{
+    if (n < 0 || (uint64_t)n > SIZE_MAX / sizeof({elem})) rich_panic(line, "bad array size");
+    A{i} a = {{ malloc(n ? (size_t)n * sizeof({elem}) : 1), n }};
+    if (!a.data) rich_panic(line, "out of memory");
+    for (int64_t i = 0; i < n; i++) a.data[i] = v;
+    return a;
+}}
+static inline {elem} *A{i}_at(A{i} a, int64_t i, int line) {{
+    if ((uint64_t)i >= (uint64_t)a.len) rich_panic(line, "index out of bounds");
+    return &a.data[i];
+}}""")
+        return "\n".join([PRELUDE, *decls, *protos, *bodies,
+                          "int main(void) { r_main(); return 0; }", ""])
+
+
+def main(argv):
+    if len(argv) < 2 or argv[0] not in ("run", "build", "emit"):
+        sys.exit(__doc__)
+    cmd, path = argv[0], argv[1]
+    try:
+        with open(path, encoding="utf-8") as fh:
+            c = Compiler(*Parser(lex(fh.read())).program()).compile()
+    except (RichError, OSError) as err:
+        sys.exit(f"{path}: {err}")
+    if cmd == "emit":
+        print(c)
+        return
+    cc = os.environ.get("CC") or shutil.which("gcc") or shutil.which("clang")
+    if not cc:
+        sys.exit("rich needs gcc or clang")
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "out.c")
+        with open(src, "w", encoding="utf-8") as fh:
+            fh.write(c)
+        if cmd == "run":
+            exe = os.path.join(tmp, "out")
+        elif "-o" in argv[2:-1]:
+            exe = argv[argv.index("-o") + 1]
+        else:
+            exe = os.path.splitext(path)[0]
+            if exe == path:
+                exe += ".out"
+        if subprocess.call([cc, "-O3", "-march=native", "-fwrapv", "-w", src, "-o", exe, "-lm"]):
+            sys.exit("C compiler failed (this is a Rich bug)")
+        if cmd == "run":
+            sys.exit(subprocess.call([exe]))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
