@@ -1,0 +1,16 @@
+fn main() {
+    let n = 50000000
+    let composite = [false; n]
+    let count = 0
+    for i in 2..n {
+        if !composite[i] {
+            count += 1
+            let j = i * i
+            while j < n {
+                composite[j] = true
+                j += i
+            }
+        }
+    }
+    print("primes:", count)
+}

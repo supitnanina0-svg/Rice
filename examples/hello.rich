@@ -1,0 +1,27 @@
+struct Player {
+    name: str,
+    score: int
+}
+
+fn grade(score: int) -> str {
+    if score >= 90 {
+        return "GG"
+    } else if score >= 50 {
+        return "lumayan"
+    }
+    return "coba lagi"
+}
+
+fn main() {
+    let p = Player("rich", 0)
+    for i in 0..10 {
+        p.score += i * 2
+    }
+    print("halo", p.name, p.score, grade(p.score))
+
+    let squares = [0; 5]
+    for i in 0..len(squares) {
+        squares[i] = i * i
+    }
+    print(squares[4], sqrt(float(squares[4])))
+}
