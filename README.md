@@ -41,7 +41,7 @@ Try it with `python3 rich run examples/server.rich`, then open http://127.0.0.1:
 - `path` comes from the visitor. Do not pass it to `read_file` as is, or visitors can read your files.
 - This is for learning and small projects, not for the open internet.
 
-## The language (v0.2)
+## The language (v0.3)
 
 ```
 struct Player { name: str, score: int }
@@ -63,10 +63,12 @@ fn main() {
 
 - Types: `int` (64-bit), `float`, `bool`, `str`, `[T]`, structs
 - Variable types are inferred; every `let` is mutable
-- `if` / `else`, `while`, `for i in a..b`, `break`, `continue`
-- Built-ins: `print`, `len`, `int`, `float`, `sqrt`, `str`, `input`, `contains`, `starts_with`, `read_file`, `write_file`, `serve`\n- Join strings with `+`
+- `if` / `else`, `while`, `for i in a..b`, `for x in array`, `break`, `continue`
+- Built-ins: `print`, `len`, `int`, `float`, `sqrt`, `str`, `input`, `contains`, `starts_with`, `read_file`, `write_file`, `serve`, `substr`, `to_int`, `random`, `clock_ms`\n- Join strings with `+`
 - Array bounds and division by zero are checked at runtime
 - Semicolons are optional
+
+Run the tests with `python3 tests/run.py`. A game to try: `python3 rich run examples/guess.rich`.
 
 ## Not there yet
 
