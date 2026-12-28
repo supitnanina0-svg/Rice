@@ -91,6 +91,10 @@ Best time on one Linux cloud machine (gcc 13 `-O3` vs `rustc -C opt-level=3`, bo
 
 Results will differ on other machines. Two small tests do not mean Rice is always as fast as Rust.
 
+## Claude Code
+
+Open this folder with `claude`. It reads `CLAUDE.md` to learn Rice, and `/rice <what you want>` writes, checks, and runs a program. Claude Code is a separate product and needs its own access.
+
 ## Credits
 
 Made by Claude and name66666666666664.
