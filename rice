@@ -10,10 +10,13 @@ usage:
   rice new <name> [--server]        create a starter program
   rice serve [folder] [port] [--public]
                                     host a folder of static files
+  rice chat <nickname> [--room x]   public global chat (/quit to leave)
+  rice joke | coin | dice [sides] | 8ball <question> | rain
   rice version
   rice help
 """
-import difflib, functools, http.server, os, re, shutil, subprocess, sys, tempfile, time
+import difflib, functools, http.server, json, os, random, re, shutil, subprocess, sys, tempfile
+import threading, time, urllib.parse, urllib.request
 
 VERSION = "0.4"
 
@@ -896,6 +899,105 @@ def serve(args):
         sys.exit(str(err))
 
 
+JOKES = [
+    "Why did the rice go to the gym? It wanted to stop being so soft.",
+    "My code has no bugs. It has surprise features.",
+    "Why was the array nervous? Someone kept going out of bounds.",
+    "I told my loop a joke. It is still repeating it.",
+    "What do you call fast rice? Minute rice. Ours is millisecond rice.",
+]
+ANSWERS = ["Yes.", "No.", "Maybe.", "Definitely.", "Ask again later.", "Not looking good.",
+           "100% fr.", "The rice says no."]
+
+
+def fun(cmd, args):
+    if cmd == "joke":
+        print(random.choice(JOKES))
+    elif cmd == "coin":
+        print(random.choice(["heads", "tails"]))
+    elif cmd == "dice":
+        sides = args[0] if args else "6"
+        if not sides.isdecimal() or int(sides) < 2:
+            sys.exit("usage: rice dice [sides, at least 2]")
+        print(random.randint(1, int(sides)))
+    elif cmd == "8ball":
+        if not args:
+            sys.exit("usage: rice 8ball <question>")
+        print(random.choice(ANSWERS))
+    else:  # rain
+        width = shutil.get_terminal_size().columns
+        for _ in range(100):
+            print("".join(random.choice("'.,:|") if random.random() < 0.12 else " "
+                          for _ in range(width)), flush=True)
+            time.sleep(0.05)
+
+
+def clean(text, limit):
+    """Text from strangers: drop control characters, so it cannot drive your terminal."""
+    return "".join(ch for ch in str(text) if ch.isprintable())[:limit].strip()
+
+
+def show_message(raw, me):
+    try:
+        msg = json.loads(raw)
+        name, text = clean(msg["n"], 20), clean(msg["t"], 300)
+        sender = msg.get("s")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return  # not a Rice chat message
+    if name and text and sender != me:
+        print(f"<{name}> {text}", flush=True)
+
+
+def listen(url, me, stop):
+    since = "10m"
+    while not stop.is_set():
+        try:
+            with urllib.request.urlopen(f"{url}/json?since={since}", timeout=90) as stream:
+                for line in stream:
+                    event = json.loads(line)
+                    if event.get("event") == "message":
+                        since = urllib.parse.quote(str(event["id"]))
+                        show_message(event.get("message", ""), me)
+        except (OSError, ValueError, KeyError):
+            pass
+        stop.wait(3)
+
+
+def chat(args):
+    room = "global"
+    if "--room" in args:
+        i = args.index("--room")
+        room = args[i + 1] if i + 1 < len(args) else ""
+        args = args[:i] + args[i + 2:]
+    name = clean(args[0], 20) if len(args) == 1 else ""
+    if not name or not re.fullmatch(r"[A-Za-z0-9_-]{1,30}", room):
+        sys.exit("usage: rice chat <nickname> [--room x]")
+    server = os.environ.get("RICE_CHAT_URL", "https://ntfy.sh")
+    url = f"{server}/rice-lang-chat-{room}"
+    me = os.urandom(8).hex()
+    print(f"Rice chat, room '{room}'. Type a message and press Enter. /quit to leave.\n"
+          "PUBLIC: anyone can read and post, and names are not verified.\n"
+          "Messages go through ntfy.sh. Never share your real name, address, phone, or passwords.")
+    stop = threading.Event()
+    threading.Thread(target=listen, args=(url, me, stop), daemon=True).start()
+    try:
+        while True:
+            text = clean(input(), 300)
+            if text == "/quit":
+                break
+            if not text:
+                continue
+            body = json.dumps({"n": name, "t": text, "s": me}).encode()
+            try:
+                urllib.request.urlopen(urllib.request.Request(url, data=body), timeout=10).close()
+            except OSError as err:
+                print(f"(not sent: {err})")
+    except EOFError:
+        pass
+    finally:
+        stop.set()
+
+
 def compile_file(path):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -981,6 +1083,10 @@ def main(argv):
         return new(args)
     if cmd == "serve":
         return serve(args)
+    if cmd == "chat":
+        return chat(args)
+    if cmd in ("joke", "coin", "dice", "8ball", "rain"):
+        return fun(cmd, args)
     if cmd not in ("run", "build", "check", "emit", "bench") or not args:
         sys.exit(__doc__)
     path = args[0]

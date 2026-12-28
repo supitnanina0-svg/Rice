@@ -164,6 +164,20 @@ Results will differ on other machines. Two small tests do not mean Rice is alway
 
 Open this folder with `claude`. It reads `CLAUDE.md` to learn Rice, and `/rice <what you want>` writes, checks, and runs a program. Claude Code is a separate product and needs its own access.
 
+## Fun and chat
+
+```
+python3 rice joke
+python3 rice coin
+python3 rice dice 20
+python3 rice 8ball will my code work
+python3 rice rain
+python3 rice chat yourname              # global room
+python3 rice chat yourname --room abc   # another room
+```
+
+The chat is public: anyone who knows the room name can read and post, names are not verified, and there are no moderators. Messages go through the free service [ntfy.sh](https://ntfy.sh), which keeps them for about 12 hours by default, logs IP addresses, and limits how many you can send. Do not share personal information.
+
 ## Credits
 
 Made by Claude and name66666666666664.
