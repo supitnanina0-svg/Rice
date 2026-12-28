@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rich v0.2 compiler: .rich -> C -> native binary.
+"""Rich v0.3 compiler: .rich -> C -> native binary.
 
 usage:
   rich run <file.rich>              compile and run
@@ -13,14 +13,20 @@ usage:
   rich version
   rich help
 """
-import functools, http.server, os, re, shutil, subprocess, sys, tempfile, time
+import difflib, functools, http.server, os, re, shutil, subprocess, sys, tempfile, time
 
-VERSION = "0.2"
+VERSION = "0.3"
 
 
 class RichError(Exception):
     def __init__(self, line, msg):
         super().__init__(f"line {line}: {msg}")
+        self.line = line
+
+
+def hint(name, known):
+    close = difflib.get_close_matches(name, list(known), 1)
+    return f" (did you mean '{close[0]}'?)" if close else ""
 
 
 # ---------- lexer ----------
@@ -142,7 +148,8 @@ class Parser:
             n = self.name()
             self.need("in")
             a = self.expr()
-            self.need("..")
+            if not self.eat(".."):
+                return ("each", line, n, a, self.block())
             b = self.expr()
             return ("for", line, n, a, b, self.block())
         if self.eat("return"):
@@ -225,6 +232,7 @@ PRELUDE = r"""#include <stdio.h>
 #include <sys/time.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <time.h>
 static void rich_panic(int line, const char *msg) {
     fflush(stdout);
     fprintf(stderr, "rich panic (line %d): %s\n", line, msg);
@@ -298,6 +306,30 @@ static bool rich_write_file(const char *path, const char *text) {
     if (!f) return false;
     bool ok = fputs(text, f) >= 0;
     return fclose(f) == 0 && ok;
+}
+static const char *rich_substr(const char *s, int64_t start, int64_t count) {
+    int64_t n = (int64_t)strlen(s);
+    if (start < 0) start = 0;
+    if (start > n) start = n;
+    if (count < 0) count = 0;
+    if (count > n - start) count = n - start;
+    char *r = rich_alloc((size_t)count + 1, 0);
+    memcpy(r, s + start, (size_t)count);
+    r[count] = 0;
+    return r;
+}
+static int64_t rich_to_int(const char *s) { return strtoll(s, NULL, 10); }
+static int64_t rich_random(int64_t n) {
+    static int seeded;
+    if (!seeded) { srandom((unsigned)time(NULL) ^ (unsigned)getpid()); seeded = 1; }
+    if (n <= 0) return 0;
+    uint64_t v = ((uint64_t)random() << 31) | (uint64_t)random();
+    return (int64_t)(v % (uint64_t)n);
+}
+static int64_t rich_clock_ms(void) {
+    struct timeval t;
+    gettimeofday(&t, NULL);
+    return (int64_t)t.tv_sec * 1000 + t.tv_usec / 1000;
 }
 static void rich_send(int fd, const char *p, size_t n) {
     while (n) {
@@ -378,6 +410,10 @@ SIMPLE = {
     "input": (["str"], "str"),
     "read_file": (["str"], "str"),
     "write_file": (["str", "str"], "bool"),
+    "substr": (["str", "int", "int"], "str"),
+    "to_int": (["str"], "int"),
+    "random": (["int"], "int"),
+    "clock_ms": ([], "int"),
 }
 BUILTINS = {"print", "len", "int", "float", "sqrt", "str", "serve", *SIMPLE}
 
@@ -423,7 +459,8 @@ class Compiler:
         for scope in reversed(self.scopes):
             if name in scope:
                 return scope[name]
-        raise RichError(line, f"unknown variable '{name}'")
+        known = [n for scope in self.scopes for n in scope]
+        raise RichError(line, f"unknown variable '{name}'" + hint(name, known))
 
     def declare(self, name, ty, line):
         if name in self.scopes[-1]:
@@ -539,7 +576,8 @@ class Compiler:
             f = self.funcs[name]
             want, ret, head, tail = [t for _, t in f[1]], f[2], f"r_{name}(", ")"
         else:
-            raise RichError(line, f"unknown function '{name}'")
+            known = [*self.funcs, *self.structs, *BUILTINS]
+            raise RichError(line, f"unknown function '{name}'" + hint(name, known))
         if len(want) != len(vals):
             raise RichError(line, f"{name}() takes {len(want)} argument(s), got {len(vals)}")
         for w, (g, _) in zip(want, vals):
@@ -622,6 +660,19 @@ class Compiler:
             # hidden counter: assigning to the loop variable cannot break the loop
             return (f"for (int64_t k_{v} = {x}, e_{v} = {y}; k_{v} < e_{v}; k_{v}++) "
                     f"{{ int64_t {v} = k_{v}; {body} }}")
+        if kind == "each":
+            ty, c = self.expr(s[3])
+            if not ty.startswith("["):
+                raise RichError(line, f"cannot loop over {ty}")
+            self.scopes.append({})
+            v = self.declare(s[2], ty[1:-1], line)
+            self.loops += 1
+            body = self.block(s[4])
+            self.loops -= 1
+            self.scopes.pop()
+            a, ct = self.ctype(ty, line), self.ctype(ty[1:-1], line)
+            return (f"{{ {a} s_{v} = {c}; for (int64_t k_{v} = 0; k_{v} < s_{v}.len; k_{v}++) "
+                    f"{{ {ct} {v} = s_{v}.data[k_{v}]; {body} }} }}")
         if kind == "return":
             if s[2] is None:
                 self.expect(self.ret, "void", line)
@@ -741,9 +792,15 @@ def serve(args):
 def compile_file(path):
     try:
         with open(path, encoding="utf-8") as fh:
-            return Compiler(*Parser(lex(fh.read())).program()).compile()
-    except (RichError, OSError) as err:
+            src = fh.read()
+    except (OSError, UnicodeError) as err:
         sys.exit(f"{path}: {err}")
+    try:
+        return Compiler(*Parser(lex(src)).program()).compile()
+    except RichError as err:
+        lines = src.split("\n")
+        shown = f"\n    {err.line} | {lines[err.line - 1].rstrip()}" if 0 < err.line <= len(lines) else ""
+        sys.exit(f"{path}: {err}{shown}")
 
 
 def native(c, exe):
