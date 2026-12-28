@@ -1,6 +1,75 @@
+<p align="center"><img src="assets/icon.svg" alt="Rice icon" width="128"></p>
+
 # Rice
 
 A small programming language: Lua-style syntax with types, compiled to C and then to native code.
+
+## Tutorial
+
+Get the code first:
+
+```
+git clone https://github.com/supitnanina0-svg/Rice
+cd Rice
+```
+
+On Android, use Termux and run `pkg install python clang git` before that. There, type `python` instead of `python3`.
+
+**1. Hello.** Create `app.rice` (for example with `nano app.rice`):
+
+```rice
+print("hello, Rice")
+```
+
+Run it with `python3 rice run app.rice`.
+
+**2. Variables, loops, and if.** Replace the file with:
+
+```rice
+local total = 0
+for i = 1, 10 do
+    total += i
+end
+
+if total > 50 then
+    print("big: " .. total)
+else
+    print("small: " .. total)
+end
+```
+
+**3. Functions and arrays.** Parameters and return values need types:
+
+```rice
+function biggest(list: {int}): int
+    local best = list[1]
+    for x in list do
+        if x > best then
+            best = x
+        end
+    end
+    return best
+end
+
+print(biggest({3, 9, 4}))
+```
+
+**4. Ask the user.**
+
+```rice
+local name = input("your name: ")
+print("hi " .. name)
+```
+
+**5. A web server.** Run it, open http://127.0.0.1:8080, and stop it with Ctrl+C.
+
+```rice
+function handle(path: string): string
+    return "<h1>My Rice site</h1>"
+end
+
+serve(8080, handle)
+```
 
 ## Usage
 
