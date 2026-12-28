@@ -1,13 +1,10 @@
-fn handle(path: str) -> str {
-    if path == "/" {
+function handle(path: string): string
+    if path == "/" then
         return "<h1>Hello from Rich</h1><a href='/about'>about</a>"
-    }
-    if path == "/about" {
+    elseif path == "/about" then
         return "<p>This server is written in Rich.</p>"
-    }
-    return "not found: " + path
-}
+    end
+    return "not found: " .. path
+end
 
-fn main() {
-    serve(8080, handle)
-}
+serve(8080, handle)

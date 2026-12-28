@@ -5,16 +5,19 @@ import os, subprocess, sys, tempfile
 RICH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rich")
 # (name, program, expected to succeed, text that must appear)
 CASES = [
-    ("math", 'fn main() { print(7 / 2, 7 % 3, 2.5 * 2.0) }', True, "3 1 5"),
-    ("strings", 'fn main() { let s = "ab" + str(12)\n print(s, len(s), substr(s, 1, 2), substr(s, 9, 9) == "", to_int("41") + 1) }',
-     True, "ab12 4 b1 true 42"),
-    ("each", 'fn main() { let a = [2; 4]\n let t = 0\n for x in a { t += x }\n print(t) }', True, "8"),
-    ("struct", 'struct P { n: int }\nfn main() { let a = [P(1); 2]\n a[1].n += 4\n print(a[0].n, a[1].n) }', True, "1 5"),
-    ("random", 'fn main() { let r = random(5)\n print(r >= 0 && r < 5, clock_ms() > 0) }', True, "true true"),
-    ("bounds", 'fn main() { let a = [0; 2]\n print(a[2]) }', False, "index out of bounds"),
-    ("div zero", 'fn main() { let z = 0\n print(1 / z) }', False, "division by zero"),
-    ("type error", 'fn main() { let x = 1 + "a" }', False, 'let x = 1 + "a"'),
-    ("typo", 'fn main() { let score = 1\n print(scroe) }', False, "did you mean 'score'?"),
+    ("top return", 'print("return;")\nreturn\nprint("no")', True, "return;"),
+    ("math", 'print(7 // 2, 7 % 3, -7 // 2, -7 % 3, 7 / 2, 2 ^ 10, 1 + 2.5)', True, "3 1 -4 2 3.5 1024 3.5"),
+    ("strings", 'local s = "ab" .. 12\nprint(s, #s, sub(s, 2, 3), sub(s, -2, -1), int("41") + 1, \'q?\')', True, "ab12 4 b1 12 42 q?"),
+    ("loops", 'local t = 0\nfor i = 10, 1, -2 do t += i end\nfor i, x in ipairs({5, 6}) do t += i * x end\nfor x in {1, 2} do t += x end\nprint(t)', True, "50"),
+    ("if", 'function f(n: int): string\n if n > 1 and not (n > 5) then return "mid" elseif n ~= 0 then return "other" else return "zero" end\nend\nprint(f(3), f(9), f(0))', True, "mid other zero"),
+    ("type", 'type P = { n: int }\nlocal a = array(2, P(1))\na[2].n += 4\nprint(a[1].n, a[2].n)', True, "1 5"),
+    ("comments", '--[[ long\ncomment ]] print(1) -- short', True, "1"),
+    ("random", 'local r = math.random(3, 5)\nprint(r >= 3 and r <= 5, clock_ms() > 0)', True, "true true"),
+    ("bounds", 'local a = {1, 2}\nprint(a[0])', False, "index out of bounds"),
+    ("div zero", 'local z = 0\nprint(1 // z)', False, "division by zero"),
+    ("type error", 'local x = 1 + "a"', False, 'local x = 1 + "a"'),
+    ("typo", 'local score = 1\nprint(scroe)', False, "did you mean 'score'?"),
+    ("missing end", 'if true then print(1)', False, "missing 'end'"),
 ]
 
 failed = 0

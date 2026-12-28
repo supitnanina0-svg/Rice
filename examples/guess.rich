@@ -1,20 +1,19 @@
-fn main() {
-    let secret = random(100) + 1
-    let tries = 0
-    while true {
-        let text = input("guess 1-100 (q to quit): ")
-        if text == "q" || text == "" {
-            break
-        }
-        let n = to_int(text)
-        tries += 1
-        if n < secret {
-            print("too low")
-        } else if n > secret {
-            print("too high")
-        } else {
-            print("correct in", tries, "tries")
-            break
-        }
-    }
-}
+local secret = math.random(100)
+local tries = 0
+
+while true do
+    local text = input("guess 1-100 (q to quit): ")
+    if text == "q" or text == "" then
+        break
+    end
+    local n = int(text)
+    tries += 1
+    if n < secret then
+        print("too low")
+    elseif n > secret then
+        print("too high")
+    else
+        print("correct in " .. tries .. " tries")
+        break
+    end
+end

@@ -1,27 +1,22 @@
-struct Player {
-    name: str,
-    score: int
-}
+type Player = { name: string, score: int }
 
-fn grade(score: int) -> str {
-    if score >= 90 {
+function grade(score: int): string
+    if score >= 90 then
         return "GG"
-    } else if score >= 50 {
+    elseif score >= 50 then
         return "lumayan"
-    }
+    end
     return "coba lagi"
-}
+end
 
-fn main() {
-    let p = Player("rich", 0)
-    for i in 0..10 {
-        p.score += i * 2
-    }
-    print("halo", p.name, p.score, grade(p.score))
+local p = Player("rich", 0)
+for i = 0, 9 do
+    p.score += i * 2
+end
+print("halo", p.name, p.score, grade(p.score))
 
-    let squares = [0; 5]
-    for i in 0..len(squares) {
-        squares[i] = i * i
-    }
-    print(squares[4], sqrt(float(squares[4])))
-}
+local squares = array(5, 0)
+for i = 1, #squares do
+    squares[i] = (i - 1) * (i - 1)
+end
+print(squares[5], math.sqrt(squares[5]))
