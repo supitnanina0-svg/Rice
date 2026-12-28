@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""Rich v0.4 compiler (Lua-style syntax): .rich -> C -> native binary.
+"""Rice v0.4 compiler (Lua-style syntax): .rice -> C -> native binary.
 
 usage:
-  rich run <file.rich>              compile and run
-  rich build <file.rich> [-o out]   build a binary
-  rich check <file.rich>            check for errors only
-  rich emit <file.rich>             print the generated C
-  rich bench <file.rich>            run 5 times, show the best time
-  rich new <name> [--server]        create a starter program
-  rich serve [folder] [port] [--public]
+  rice run <file.rice>              compile and run
+  rice build <file.rice> [-o out]   build a binary
+  rice check <file.rice>            check for errors only
+  rice emit <file.rice>             print the generated C
+  rice bench <file.rice>            run 5 times, show the best time
+  rice new <name> [--server]        create a starter program
+  rice serve [folder] [port] [--public]
                                     host a folder of static files
-  rich version
-  rich help
+  rice version
+  rice help
 """
 import difflib, functools, http.server, os, re, shutil, subprocess, sys, tempfile, time
 
 VERSION = "0.4"
 
 
-class RichError(Exception):
+class RiceError(Exception):
     def __init__(self, line, msg):
         super().__init__(f"line {line}: {msg}")
         self.line = line
@@ -46,7 +46,7 @@ def lex(src):
     while pos < len(src):
         m = TOKEN.match(src, pos)
         if not m:
-            raise RichError(line, f"unexpected character {src[pos]!r}")
+            raise RiceError(line, f"unexpected character {src[pos]!r}")
         kind, pos, text = m.lastgroup, m.end(), m.group()
         if kind == "nl":
             line, nl = line + 1, True
@@ -87,7 +87,7 @@ class Parser:
         return self.eat(text) or self.fail(f"expected '{text}', got '{self.tok[1] or 'end of file'}'")
 
     def fail(self, msg):
-        raise RichError(self.tok[2], msg)
+        raise RiceError(self.tok[2], msg)
 
     def name(self):
         if self.tok[0] != "id":
@@ -198,7 +198,7 @@ class Parser:
             if self.eat(op):
                 return ("assign", line, e, op, self.expr())
         if e[0] != "call":
-            raise RichError(line, "this line does nothing")
+            raise RiceError(line, "this line does nothing")
         return ("expr", line, e)
 
     def if_(self, line):
@@ -260,7 +260,7 @@ class Parser:
         if self.eat("{"):
             items = self.items("}", self.expr)
             if not items:
-                raise RichError(line, "empty {} has no type, use array(n, value)")
+                raise RiceError(line, "empty {} has no type, use array(n, value)")
             return ("list", line, items)
         n = self.name()
         if n == "math" and self.eat("."):
@@ -284,48 +284,48 @@ PRELUDE = r"""#include <stdio.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <time.h>
-static void rich_panic(int line, const char *msg) {
+static void rice_panic(int line, const char *msg) {
     fflush(stdout);
-    fprintf(stderr, "rich panic (line %d): %s\n", line, msg);
+    fprintf(stderr, "rice panic (line %d): %s\n", line, msg);
     exit(1);
 }
 /* every runtime allocation is tracked, so serve() can free them after each request */
-static void **rich_mem;
-static size_t rich_used, rich_cap;
-static void *rich_alloc(size_t n, int line) {
-    if (rich_used == rich_cap) {
-        rich_cap = rich_cap ? rich_cap * 2 : 64;
-        rich_mem = realloc(rich_mem, rich_cap * sizeof *rich_mem);
-        if (!rich_mem) rich_panic(line, "out of memory");
+static void **rice_mem;
+static size_t rice_used, rice_cap;
+static void *rice_alloc(size_t n, int line) {
+    if (rice_used == rice_cap) {
+        rice_cap = rice_cap ? rice_cap * 2 : 64;
+        rice_mem = realloc(rice_mem, rice_cap * sizeof *rice_mem);
+        if (!rice_mem) rice_panic(line, "out of memory");
     }
     void *p = malloc(n ? n : 1);
-    if (!p) rich_panic(line, "out of memory");
-    return rich_mem[rich_used++] = p;
+    if (!p) rice_panic(line, "out of memory");
+    return rice_mem[rice_used++] = p;
 }
-static void rich_release(size_t mark) {
-    while (rich_used > mark) free(rich_mem[--rich_used]);
+static void rice_release(size_t mark) {
+    while (rice_used > mark) free(rice_mem[--rice_used]);
 }
-static const char *rich_cat(const char *a, const char *b) {
+static const char *rice_cat(const char *a, const char *b) {
     size_t x = strlen(a), y = strlen(b);
-    char *r = rich_alloc(x + y + 1, 0);
+    char *r = rice_alloc(x + y + 1, 0);
     memcpy(r, a, x);
     memcpy(r + x, b, y + 1);
     return r;
 }
-static const char *rich_str_int(int64_t v) {
-    char *r = rich_alloc(32, 0);
+static const char *rice_str_int(int64_t v) {
+    char *r = rice_alloc(32, 0);
     snprintf(r, 32, "%lld", (long long)v);
     return r;
 }
-static const char *rich_str_float(double v) {
-    char *r = rich_alloc(32, 0);
+static const char *rice_str_float(double v) {
+    char *r = rice_alloc(32, 0);
     snprintf(r, 32, "%.10g", v);
     return r;
 }
-static const char *rich_str_bool(bool v) { return v ? "true" : "false"; }
-static bool rich_contains(const char *a, const char *b) { return strstr(a, b) != NULL; }
-static bool rich_starts_with(const char *a, const char *b) { return strncmp(a, b, strlen(b)) == 0; }
-static const char *rich_input(const char *prompt) {
+static const char *rice_str_bool(bool v) { return v ? "true" : "false"; }
+static bool rice_contains(const char *a, const char *b) { return strstr(a, b) != NULL; }
+static bool rice_starts_with(const char *a, const char *b) { return strncmp(a, b, strlen(b)) == 0; }
+static const char *rice_input(const char *prompt) {
     fputs(prompt, stdout);
     fflush(stdout);
     size_t len = 0, cap = 64;
@@ -335,55 +335,55 @@ static const char *rich_input(const char *prompt) {
         if (len + 1 == cap) buf = realloc(buf, cap *= 2);
         if (buf) buf[len++] = (char)ch;
     }
-    if (!buf) rich_panic(0, "out of memory");
+    if (!buf) rice_panic(0, "out of memory");
     buf[len] = 0;
-    const char *r = rich_cat(buf, "");
+    const char *r = rice_cat(buf, "");
     free(buf);
     return r;
 }
-static const char *rich_read_file(const char *path) {
+static const char *rice_read_file(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return "";
     long n = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
     if (n < 0 || n > 64L * 1024 * 1024) { fclose(f); return ""; }
     rewind(f);
-    char *r = rich_alloc((size_t)n + 1, 0);
+    char *r = rice_alloc((size_t)n + 1, 0);
     r[fread(r, 1, (size_t)n, f)] = 0;
     fclose(f);
     return r;
 }
-static bool rich_write_file(const char *path, const char *text) {
+static bool rice_write_file(const char *path, const char *text) {
     FILE *f = fopen(path, "wb");
     if (!f) return false;
     bool ok = fputs(text, f) >= 0;
     return fclose(f) == 0 && ok;
 }
-static const char *rich_sub(const char *s, int64_t i, int64_t j) {
+static const char *rice_sub(const char *s, int64_t i, int64_t j) {
     int64_t n = (int64_t)strlen(s);
     if (i < 0) i = i < -n ? 1 : n + i + 1;
     if (j < 0) j = j < -n ? 0 : n + j + 1;
     if (i < 1) i = 1;
     if (j > n) j = n;
     int64_t count = j >= i ? j - i + 1 : 0;
-    char *r = rich_alloc((size_t)count + 1, 0);
+    char *r = rice_alloc((size_t)count + 1, 0);
     if (count) memcpy(r, s + i - 1, (size_t)count);
     r[count] = 0;
     return r;
 }
-static int64_t rich_between(int64_t low, int64_t high, int line) {
+static int64_t rice_between(int64_t low, int64_t high, int line) {
     static int seeded;
     if (!seeded) { srandom((unsigned)time(NULL) ^ (unsigned)getpid()); seeded = 1; }
-    if (high < low) rich_panic(line, "math.random: empty range");
+    if (high < low) rice_panic(line, "math.random: empty range");
     uint64_t v = ((uint64_t)random() << 31) | (uint64_t)random();
     uint64_t size = (uint64_t)high - (uint64_t)low + 1;
     return (int64_t)((uint64_t)low + (size ? v % size : v));
 }
-static int64_t rich_clock_ms(void) {
+static int64_t rice_clock_ms(void) {
     struct timeval t;
     gettimeofday(&t, NULL);
     return (int64_t)t.tv_sec * 1000 + t.tv_usec / 1000;
 }
-static void rich_send(int fd, const char *p, size_t n) {
+static void rice_send(int fd, const char *p, size_t n) {
     while (n) {
         ssize_t w = send(fd, p, n, 0);
         if (w <= 0) return;
@@ -391,23 +391,23 @@ static void rich_send(int fd, const char *p, size_t n) {
         n -= (size_t)w;
     }
 }
-static void rich_serve(int64_t port, const char *(*handler)(const char *), int line) {
-    if (port < 1 || port > 65535) rich_panic(line, "bad port");
+static void rice_serve(int64_t port, const char *(*handler)(const char *), int line) {
+    if (port < 1 || port > 65535) rice_panic(line, "bad port");
     signal(SIGPIPE, SIG_IGN);
     int s = socket(AF_INET, SOCK_STREAM, 0), yes = 1;
-    if (s < 0) rich_panic(line, "cannot open socket");
+    if (s < 0) rice_panic(line, "cannot open socket");
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
-    const char *host = getenv("RICH_HOST");
+    const char *host = getenv("RICE_HOST");
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof addr);
     addr.sin_family = AF_INET;
     addr.sin_port = htons((uint16_t)port);
     if (inet_pton(AF_INET, host ? host : "127.0.0.1", &addr.sin_addr) != 1)
-        rich_panic(line, "bad RICH_HOST");
+        rice_panic(line, "bad RICE_HOST");
     if (bind(s, (struct sockaddr *)&addr, sizeof addr) || listen(s, 64))
-        rich_panic(line, "cannot listen (is the port already in use?)");
+        rice_panic(line, "cannot listen (is the port already in use?)");
     printf("serving on http://%s:%d  (Ctrl+C to stop)\n", host ? host : "127.0.0.1", (int)port);
-    const char *name = getenv("RICH_NAME");
+    const char *name = getenv("RICE_NAME");
     printf("on this device: http://%s.namehost.localhost:%d\n", name && *name ? name : "app", (int)port);
     fflush(stdout);
     for (;;) {
@@ -427,54 +427,54 @@ static void rich_serve(int64_t port, const char *(*handler)(const char *), int l
         }
         char path[2048];
         if (sscanf(req, "GET %2047s", path) == 1) {
-            size_t mark = rich_used;
+            size_t mark = rice_used;
             const char *body = handler(path);
             char head[256];
             int n = snprintf(head, sizeof head,
                 "HTTP/1.1 200 OK\r\nContent-Type: %s; charset=utf-8\r\n"
                 "Content-Length: %zu\r\nConnection: close\r\n\r\n",
                 body[0] == '<' ? "text/html" : "text/plain", strlen(body));
-            rich_send(c, head, (size_t)n);
-            rich_send(c, body, strlen(body));
-            rich_release(mark);
+            rice_send(c, head, (size_t)n);
+            rice_send(c, body, strlen(body));
+            rice_release(mark);
             fflush(stdout);
         } else if (got) {
             const char *no = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            rich_send(c, no, strlen(no));
+            rice_send(c, no, strlen(no));
         }
         close(c);
     }
 }
-static inline int64_t rich_div(int64_t a, int64_t b, int line) {
-    if (b == 0) rich_panic(line, "division by zero");
+static inline int64_t rice_div(int64_t a, int64_t b, int line) {
+    if (b == 0) rice_panic(line, "division by zero");
     if (b == -1) return (int64_t)(0 - (uint64_t)a);
     return a / b - ((a % b != 0) && ((a < 0) != (b < 0)));
 }
-static inline int64_t rich_mod(int64_t a, int64_t b, int line) {
-    if (b == 0) rich_panic(line, "division by zero");
+static inline int64_t rice_mod(int64_t a, int64_t b, int line) {
+    if (b == 0) rice_panic(line, "division by zero");
     if (b == -1) return 0;
     int64_t r = a % b;
     return r && ((r < 0) != (b < 0)) ? r + b : r;
 }
-static inline double rich_fmod(double a, double b) {
+static inline double rice_fmod(double a, double b) {
     double r = fmod(a, b);
     return r != 0 && ((r < 0) != (b < 0)) ? r + b : r;
 }
-static inline int64_t rich_step(int64_t d, int line) {
-    if (d == 0) rich_panic(line, "for step cannot be 0");
+static inline int64_t rice_step(int64_t d, int line) {
+    if (d == 0) rice_panic(line, "for step cannot be 0");
     return d;
 }
 """
 BASE = {"int": "int64_t", "float": "double", "bool": "bool", "str": "const char *", "void": "void"}
 # name -> (argument types, return type, C function)
 SIMPLE = {
-    "contains": (["str", "str"], "bool", "rich_contains"),
-    "starts_with": (["str", "str"], "bool", "rich_starts_with"),
-    "input": (["str"], "str", "rich_input"),
-    "read_file": (["str"], "str", "rich_read_file"),
-    "write_file": (["str", "str"], "bool", "rich_write_file"),
-    "sub": (["str", "int", "int"], "str", "rich_sub"),
-    "clock_ms": ([], "int", "rich_clock_ms"),
+    "contains": (["str", "str"], "bool", "rice_contains"),
+    "starts_with": (["str", "str"], "bool", "rice_starts_with"),
+    "input": (["str"], "str", "rice_input"),
+    "read_file": (["str"], "str", "rice_read_file"),
+    "write_file": (["str", "str"], "bool", "rice_write_file"),
+    "sub": (["str", "int", "int"], "str", "rice_sub"),
+    "clock_ms": ([], "int", "rice_clock_ms"),
 }
 BUILTINS = {"print", "tostring", "int", "float", "math.sqrt", "math.floor", "math.random",
             "array", "serve", "ipairs", *SIMPLE}
@@ -493,16 +493,16 @@ class Compiler:
         self.structs, self.funcs, self.arrays, self.top = {}, {}, [], top
         for n, fields, line in structs:
             if n in BASE or n in BUILTINS or n in self.structs:
-                raise RichError(line, f"name '{n}' is already taken")
+                raise RiceError(line, f"name '{n}' is already taken")
             if len(dict(fields)) != len(fields) or not fields:
-                raise RichError(line, f"type '{n}' needs unique fields, at least one")
+                raise RiceError(line, f"type '{n}' needs unique fields, at least one")
             for _, ty in fields:
                 self.ctype(ty, line)  # fields must use types declared earlier
             self.structs[n] = dict(fields)
         for f in funcs:
             n, line = f[0], f[4]
             if n in BUILTINS or n in self.structs or n in self.funcs:
-                raise RichError(line, f"name '{n}' is already taken")
+                raise RiceError(line, f"name '{n}' is already taken")
             self.funcs[n] = f
         self.count = 0
 
@@ -513,13 +513,13 @@ class Compiler:
             elem = ty[1:-1]
             self.ctype(elem, line)
             if elem == "void":
-                raise RichError(line, "array of nothing is not allowed")
+                raise RiceError(line, "array of nothing is not allowed")
             if ty not in self.arrays:
                 self.arrays.append(ty)
             return f"A{self.arrays.index(ty)}"
         if ty in self.structs:
             return f"S_{ty}"
-        raise RichError(line, f"unknown type '{ty}'")
+        raise RiceError(line, f"unknown type '{ty}'")
 
     def fit(self, want, value, line):
         """C code for value used where 'want' is expected; int widens to float."""
@@ -528,14 +528,14 @@ class Compiler:
             return c
         if want == "float" and got == "int":
             return f"((double)({c}))"
-        raise RichError(line, f"type mismatch: expected {want}, got {got}")
+        raise RiceError(line, f"type mismatch: expected {want}, got {got}")
 
     def lookup(self, name, line):
         for scope in reversed(self.scopes):
             if name in scope:
                 return scope[name]
         known = [n for scope in self.scopes for n in scope]
-        raise RichError(line, f"unknown variable '{name}'" + (
+        raise RiceError(line, f"unknown variable '{name}'" + (
             hint(name, known) or " (declare it with 'local'; functions cannot see outer locals)"))
 
     def declare(self, name, ty, line):
@@ -549,15 +549,15 @@ class Compiler:
         if ty == "str":
             return c
         if ty in ("int", "float", "bool"):
-            return f"rich_str_{ty}({c})"
-        raise RichError(line, f"cannot turn {ty} into text")
+            return f"rice_str_{ty}({c})"
+        raise RiceError(line, f"cannot turn {ty} into text")
 
     def expr(self, e):
         """returns (type, c_code)"""
         kind, line = e[0], e[1]
         if kind == "int":
             if int(e[2]) >= 2**63:
-                raise RichError(line, "integer is too big")
+                raise RiceError(line, "integer is too big")
             return "int", f"INT64_C({int(e[2])})"
         if kind == "float":
             return "float", e[2]
@@ -578,19 +578,19 @@ class Compiler:
                 return "bool", f"(!{c})"
             if op == "-" and ty in NUMBERS:
                 return ty, f"(-{c})"
-            raise RichError(line, f"cannot use '{op}' on {ty}")
+            raise RiceError(line, f"cannot use '{op}' on {ty}")
         if kind == "bin":
             return self.binary(line, e[2], self.expr(e[3]), self.expr(e[4]))
         if kind == "index":
             a, x = self.expr(e[2])
             if not a.startswith("["):
-                raise RichError(line, f"cannot index {a}")
+                raise RiceError(line, f"cannot index {a}")
             y = self.fit("int", self.expr(e[3]), line)
             return a[1:-1], f"(*{self.ctype(a, line)}_at({x}, {y}, {line}))"
         if kind == "field":
             s, x = self.expr(e[2])
             if e[3] not in self.structs.get(s, {}):
-                raise RichError(line, f"{s} has no field '{e[3]}'")
+                raise RiceError(line, f"{s} has no field '{e[3]}'")
             return self.structs[s][e[3]], f"{x}.f_{e[3]}"
         if kind == "list":
             vals = [self.expr(x) for x in e[2]]
@@ -605,27 +605,27 @@ class Compiler:
     def binary(self, line, op, left, right):
         (a, x), (b, y) = left, right
         if op == "..":
-            return "str", f"rich_cat({self.text(left, line)}, {self.text(right, line)})"
+            return "str", f"rice_cat({self.text(left, line)}, {self.text(right, line)})"
         if a in NUMBERS and b in NUMBERS:
             if a != b or op in ("/", "^"):
                 x, y = self.fit("float", left, line), self.fit("float", right, line)
                 a = b = "float"
         if a != b:
-            raise RichError(line, f"type mismatch: {a} {op} {b}")
+            raise RiceError(line, f"type mismatch: {a} {op} {b}")
         if op in ("and", "or"):
             if a != "bool":
-                raise RichError(line, f"'{op}' needs true/false values")
+                raise RiceError(line, f"'{op}' needs true/false values")
             return "bool", f"({x} {'&&' if op == 'and' else '||'} {y})"
         if op in ("==", "~="):
             cop = "==" if op == "==" else "!="
             if a == "str":
                 return "bool", f"(strcmp({x}, {y}) {cop} 0)"
             if a not in ("int", "float", "bool"):
-                raise RichError(line, f"cannot compare {a}")
+                raise RiceError(line, f"cannot compare {a}")
             return "bool", f"({x} {cop} {y})"
         if a not in NUMBERS:
             tip = " (join text with '..')" if a == "str" and op == "+" else ""
-            raise RichError(line, f"cannot use '{op}' on {a}{tip}")
+            raise RiceError(line, f"cannot use '{op}' on {a}{tip}")
         if op in ("<", ">", "<=", ">="):
             return "bool", f"({x} {op} {y})"
         if op == "^":
@@ -633,27 +633,27 @@ class Compiler:
         if op == "//":
             if a == "float":
                 return a, f"floor({x} / {y})"
-            return a, f"rich_div({x}, {y}, {line})"
+            return a, f"rice_div({x}, {y}, {line})"
         if op == "%":
-            return a, f"{'rich_fmod' if a == 'float' else 'rich_mod'}({x}, {y}{'' if a == 'float' else f', {line}'})"
+            return a, f"{'rice_fmod' if a == 'float' else 'rice_mod'}({x}, {y}{'' if a == 'float' else f', {line}'})"
         return a, f"({x} {op} {y})"
 
     def call(self, line, name, args):
         if name == "serve":
             if len(args) != 2 or args[1][0] != "var" or args[1][2] not in self.funcs:
-                raise RichError(line, "use serve(port, handler_function)")
+                raise RiceError(line, "use serve(port, handler_function)")
             c = self.fit("int", self.expr(args[0]), line)
             f = self.funcs[args[1][2]]
             if [t for _, t in f[1]] != ["str"] or f[2] != "str":
-                raise RichError(line, "handler must be: function name(path: string): string")
-            return "void", f"rich_serve({c}, r_{f[0]}, {line})"
+                raise RiceError(line, "handler must be: function name(path: string): string")
+            return "void", f"rice_serve({c}, r_{f[0]}, {line})"
         if name == "print":
-            raise RichError(line, "print cannot be used as a value")
+            raise RiceError(line, "print cannot be used as a value")
         vals = [self.expr(a) for a in args]
 
         def arity(*counts):
             if len(vals) not in counts:
-                raise RichError(line, f"{name}() takes {' or '.join(map(str, counts))} argument(s)")
+                raise RiceError(line, f"{name}() takes {' or '.join(map(str, counts))} argument(s)")
 
         if name in SIMPLE:
             want, ret, cname = SIMPLE[name]
@@ -669,7 +669,7 @@ class Compiler:
                 return name, f"{'strtoll' if name == 'int' else 'strtod'}({c}, NULL{', 10' if name == 'int' else ''})"
             if ty in NUMBERS:
                 return name, f"(({BASE[name]})({c}))"
-            raise RichError(line, f"{name}() cannot take {ty}")
+            raise RiceError(line, f"{name}() cannot take {ty}")
         if name == "math.sqrt":
             arity(1)
             return "float", f"sqrt({self.fit('float', vals[0], line)})"
@@ -680,7 +680,7 @@ class Compiler:
             arity(1, 2)
             nums = [self.fit("int", v, line) for v in vals]
             low, high = nums if len(nums) == 2 else ("INT64_C(1)", nums[0])
-            return "int", f"rich_between({low}, {high}, {line})"
+            return "int", f"rice_between({low}, {high}, {line})"
         if name == "array":
             arity(2)
             count = self.fit("int", vals[0], line)
@@ -693,9 +693,9 @@ class Compiler:
             want, ret, head, tail = [t for _, t in f[1]], f[2], f"r_{name}(", ")"
         else:
             known = [*self.funcs, *self.structs, *BUILTINS]
-            raise RichError(line, f"unknown function '{name}'" + hint(name, known))
+            raise RiceError(line, f"unknown function '{name}'" + hint(name, known))
         if len(want) != len(vals):
-            raise RichError(line, f"{name}() takes {len(want)} argument(s), got {len(vals)}")
+            raise RiceError(line, f"{name}() takes {len(want)} argument(s), got {len(vals)}")
         return ret, head + ", ".join(self.fit(w, v, line) for w, v in zip(want, vals)) + tail
 
     def print_(self, line, args):
@@ -713,7 +713,7 @@ class Compiler:
             elif ty == "str":
                 out.append(f"fputs({c}, stdout);")
             else:
-                raise RichError(line, f"cannot print {ty}")
+                raise RiceError(line, f"cannot print {ty}")
         return " ".join(out + ["putchar('\\n');"])
 
     def block(self, stmts):
@@ -737,7 +737,7 @@ class Compiler:
             value = self.expr(s[4])
             ty = s[3] or value[0]
             if ty == "void":
-                raise RichError(line, "this function returns nothing")
+                raise RiceError(line, "this function returns nothing")
             c = self.fit(ty, value, line)
             return f"{self.ctype(ty, line)} {self.declare(s[2], ty, line)} = {c};"
         if kind == "assign":
@@ -746,10 +746,10 @@ class Compiler:
             while root[0] == "field":
                 root = root[2]
             if root[0] not in ("var", "index"):
-                raise RichError(line, "cannot assign to this")
+                raise RiceError(line, "cannot assign to this")
             if op != "=":
                 if target[0] != "var" and "'call'" in repr(target):
-                    raise RichError(line, f"'{op}' target cannot contain a function call")
+                    raise RiceError(line, f"'{op}' target cannot contain a function call")
                 value = ("bin", line, op[0], target, value)
             a, x = self.expr(target)
             return f"{x} = {self.fit(a, self.expr(value), line)};"
@@ -764,14 +764,14 @@ class Compiler:
             v = self.declare(s[2], "int", line)
             body = self.loop(s[6])
             self.scopes.pop()
-            return (f"for (int64_t k_{v} = {a}, e_{v} = {b}, d_{v} = rich_step({step}, {line}); "
+            return (f"for (int64_t k_{v} = {a}, e_{v} = {b}, d_{v} = rice_step({step}, {line}); "
                     f"d_{v} > 0 ? k_{v} <= e_{v} : k_{v} >= e_{v}; k_{v} += d_{v}) "
                     f"{{ int64_t {v} = k_{v}; {body} }}")
         if kind == "each":
             index, item = s[2], s[3]
             ty, c = self.expr(s[4])
             if not ty.startswith("["):
-                raise RichError(line, f"cannot loop over {ty}")
+                raise RiceError(line, f"cannot loop over {ty}")
             self.scopes.append({})
             v = self.declare(item, ty[1:-1], line)
             i = self.declare(index, "int", line) if index and index != "_" else None
@@ -784,14 +784,14 @@ class Compiler:
         if kind == "return":
             if s[2] is None:
                 if self.ret != "void":
-                    raise RichError(line, f"return needs a {self.ret} value")
+                    raise RiceError(line, f"return needs a {self.ret} value")
                 return "return 0;" if self.in_main else "return;"
             if self.ret == "void":
-                raise RichError(line, "to return a value, add a return type: function f(): int")
+                raise RiceError(line, "to return a value, add a return type: function f(): int")
             return f"return {self.fit(self.ret, self.expr(s[2]), line)};"
         if kind in ("break", "continue"):
             if not self.loops:
-                raise RichError(line, f"'{kind}' outside a loop")
+                raise RiceError(line, f"'{kind}' outside a loop")
             return f"{kind};"
         e = s[2]
         if e[2] == "print":
@@ -817,7 +817,7 @@ class Compiler:
             for n, t in params:
                 self.declare(n, t, line)
             if ret != "void" and not self.returns(body):
-                raise RichError(line, f"'{name}' must return {ret} on every path")
+                raise RiceError(line, f"'{name}' must return {ret} on every path")
             bodies.append(f"{self.signature(f)} {self.block(body)}")
             self.scopes = []
         # top-level statements are the program
@@ -832,18 +832,18 @@ class Compiler:
         for i, ty in enumerate(self.arrays):
             elem = self.ctype(ty[1:-1], 0)
             decls.append(f"""static A{i} A{i}_new(int64_t n, {elem} v, int line) {{
-    if (n < 0 || (uint64_t)n > SIZE_MAX / sizeof({elem})) rich_panic(line, "bad array size");
-    A{i} a = {{ rich_alloc((size_t)n * sizeof({elem}), line), n }};
+    if (n < 0 || (uint64_t)n > SIZE_MAX / sizeof({elem})) rice_panic(line, "bad array size");
+    A{i} a = {{ rice_alloc((size_t)n * sizeof({elem}), line), n }};
     for (int64_t i = 0; i < n; i++) a.data[i] = v;
     return a;
 }}
 static A{i} A{i}_from(const {elem} *src, int64_t n, int line) {{
-    A{i} a = {{ rich_alloc((size_t)n * sizeof({elem}), line), n }};
+    A{i} a = {{ rice_alloc((size_t)n * sizeof({elem}), line), n }};
     for (int64_t i = 0; i < n; i++) a.data[i] = src[i];
     return a;
 }}
 static inline {elem} *A{i}_at(A{i} a, int64_t i, int line) {{
-    if ((uint64_t)i - 1 >= (uint64_t)a.len) rich_panic(line, "index out of bounds (arrays start at 1)");
+    if ((uint64_t)i - 1 >= (uint64_t)a.len) rice_panic(line, "index out of bounds (arrays start at 1)");
     return &a.data[i - 1];
 }}""")
         return "\n".join([PRELUDE, *decls, *protos, *bodies, ""])
@@ -854,9 +854,9 @@ print("hello " .. name)
 '''
 SERVER = '''function handle(path: string): string
     if path == "/" then
-        return "<h1>Hello from Rich</h1><a href='/about'>about</a>"
+        return "<h1>Hello from Rice</h1><a href='/about'>about</a>"
     elseif path == "/about" then
-        return "<p>This server is written in Rich.</p>"
+        return "<p>This server is written in Rice.</p>"
     end
     return "not found: " .. path
 end
@@ -868,8 +868,8 @@ serve(8080, handle)
 def new(args):
     names = [a for a in args if a != "--server"]
     if len(names) != 1:
-        sys.exit("usage: rich new <name> [--server]")
-    path = names[0] if names[0].endswith(".rich") else names[0] + ".rich"
+        sys.exit("usage: rice new <name> [--server]")
+    path = names[0] if names[0].endswith(".rice") else names[0] + ".rice"
     try:
         with open(path, "x", encoding="utf-8") as fh:
             fh.write(SERVER if "--server" in args else HELLO)
@@ -884,12 +884,12 @@ def serve(args):
     folder = rest[0] if rest else "."
     port = rest[1] if len(rest) > 1 else "8000"
     if not os.path.isdir(folder) or not port.isdigit() or not 0 < int(port) < 65536:
-        sys.exit("usage: rich serve [folder] [port] [--public]")
+        sys.exit("usage: rice serve [folder] [port] [--public]")
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder)
     try:
         with http.server.ThreadingHTTPServer((host, int(port)), handler) as srv:
             print(f"serving {folder} on http://{host}:{port}  (Ctrl+C to stop)")
-            name = os.environ.get("RICH_NAME") or "app"
+            name = os.environ.get("RICE_NAME") or "app"
             print(f"on this device: http://{name}.namehost.localhost:{port}", flush=True)
             srv.serve_forever()
     except OSError as err:
@@ -904,7 +904,7 @@ def compile_file(path):
         sys.exit(f"{path}: {err}")
     try:
         return Compiler(*Parser(lex(src)).program()).compile()
-    except RichError as err:
+    except RiceError as err:
         lines = src.split("\n")
         shown = f"\n    {err.line} | {lines[err.line - 1].rstrip()}" if 0 < err.line <= len(lines) else ""
         sys.exit(f"{path}: {err}{shown}")
@@ -913,32 +913,32 @@ def compile_file(path):
 def native(c, exe):
     cc = os.environ.get("CC") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
-        sys.exit("rich needs gcc or clang")
+        sys.exit("rice needs gcc or clang")
     src = exe + ".c.tmp"
     with open(src, "w", encoding="utf-8") as fh:
         fh.write(c)
     try:
         if subprocess.call([cc, "-O3", "-march=native", "-fwrapv", "-w", "-x", "c", src,
                             "-x", "none", "-o", exe, "-lm"]):
-            sys.exit("C compiler failed (this is a Rich bug)")
+            sys.exit("C compiler failed (this is a Rice bug)")
     finally:
         os.remove(src)
 
 
 CREDIT = "Made by Claude and name66666666666664"
 INTRO = r"""
-  ____  _      _
- |  _ \(_) ___| |__
- | |_) | |/ __| '_ \
- |  _ <| | (__| | | |
- |_| \_\_|\___|_| |_|
+  ____  _
+ |  _ \(_) ___ ___
+ | |_) | |/ __/ _ \
+ |  _ <| | (_|  __/
+ |_| \_\_|\___\___|
 
- Welcome to Rich {version}!
+ Welcome to Rice {version}!
  {credit}
 
- Try:  python3 rich new app
-       python3 rich run app.rich
-       python3 rich help
+ Try:  python3 rice new app
+       python3 rice run app.rice
+       python3 rice help
 """
 
 
@@ -946,7 +946,7 @@ def intro():
     """Show the welcome screen once, on the first use in a terminal."""
     if not sys.stderr.isatty():
         return
-    marker = os.path.join(os.path.expanduser("~"), ".rich_intro")
+    marker = os.path.join(os.path.expanduser("~"), ".rice_intro")
     try:
         with open(marker, "x"):
             pass
@@ -963,7 +963,7 @@ def main(argv):
         print(CREDIT)
         return
     if cmd in ("version", "--version"):
-        print("rich", VERSION)
+        print("rice", VERSION)
         print(CREDIT)
         return
     if cmd == "new":

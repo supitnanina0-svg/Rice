@@ -1,8 +1,8 @@
 function handle(path: string): string
     if path == "/" then
-        return "<h1>Hello from Rich</h1><a href='/about'>about</a>"
+        return "<h1>Hello from Rice</h1><a href='/about'>about</a>"
     elseif path == "/about" then
-        return "<p>This server is written in Rich.</p>"
+        return "<p>This server is written in Rice.</p>"
     end
     return "not found: " .. path
 end
