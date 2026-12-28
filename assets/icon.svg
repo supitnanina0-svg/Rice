@@ -8,11 +8,13 @@
   <!-- rice -->
   <path d="M29 67c0-11 9-17 17-16 3-9 12-14 20-12 9-2 18 4 20 13 8 0 13 6 13 15z" fill="#ffffff" stroke="#0a0a0a" stroke-width="4" stroke-linejoin="round"/>
   <g stroke="#0a0a0a" stroke-width="3" stroke-linecap="round">
-    <path d="m46 61 5-3"/>
-    <path d="m61 50 5 2"/>
-    <path d="m68 62 5-2"/>
-    <path d="m83 60 4 3"/>
+    <path d="m40 62 5-3"/>
+    <path d="m47 53 5 2"/>
+    <path d="m76 55 5-2"/>
+    <path d="m83 62 5 2"/>
   </g>
+  <!-- lightning -->
+  <path d="M67 43 55 54h7l-4 10 16-14h-8l5-7z" fill="#0a0a0a" stroke="#0a0a0a" stroke-width="1.5" stroke-linejoin="round"/>
   <!-- bowl -->
   <path d="M21 70h86c-2 21-19 34-43 34S23 91 21 70z" fill="#ffffff"/>
   <path d="M31 80c10 6 56 6 66 0" fill="none" stroke="#0a0a0a" stroke-width="3.5" stroke-linecap="round"/>
