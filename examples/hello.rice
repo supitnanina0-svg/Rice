@@ -9,7 +9,7 @@ function grade(score: int): string
     return "coba lagi"
 end
 
-local p = Player("rich", 0)
+local p = Player("rice", 0)
 for i = 0, 9 do
     p.score += i * 2
 end

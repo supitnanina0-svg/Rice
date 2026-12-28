@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Compile small Rich programs and compare what they print."""
+"""Compile small Rice programs and compare what they print."""
 import os, subprocess, sys, tempfile
 
-RICH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rich")
+RICE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rice")
 # (name, program, expected to succeed, text that must appear)
 CASES = [
     ("top return", 'print("return;")\nreturn\nprint("no")', True, "return;"),
@@ -23,10 +23,10 @@ CASES = [
 failed = 0
 with tempfile.TemporaryDirectory() as tmp:
     for name, program, ok, text in CASES:
-        path = os.path.join(tmp, "t.rich")
+        path = os.path.join(tmp, "t.rice")
         with open(path, "w") as fh:
             fh.write(program)
-        r = subprocess.run([sys.executable, RICH, "run", path], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([sys.executable, RICE, "run", path], capture_output=True, text=True, timeout=60)
         passed = (r.returncode == 0) == ok and text in r.stdout + r.stderr
         failed += not passed
         print("ok  " if passed else "FAIL", name, "" if passed else r.stdout + r.stderr)

@@ -1,4 +1,4 @@
-# Rich
+# Rice
 
 A small programming language: Lua-style syntax with types, compiled to C and then to native code.
 
@@ -7,15 +7,15 @@ A small programming language: Lua-style syntax with types, compiled to C and the
 Requires Python 3 and gcc or clang (Linux, macOS, or Termux).
 
 ```
-python3 rich run examples/hello.rich      # compile and run
-python3 rich build examples/hello.rich    # build a binary
-python3 rich check examples/hello.rich    # check for errors only
-python3 rich emit examples/hello.rich     # show the generated C code
-python3 rich bench bench/fib.rich         # best time of 5 runs
-python3 rich new app --server             # create a starter program
-python3 rich serve my_site 8000           # host a folder of static files
-python3 rich version
-python3 rich help
+python3 rice run examples/hello.rice      # compile and run
+python3 rice build examples/hello.rice    # build a binary
+python3 rice check examples/hello.rice    # check for errors only
+python3 rice emit examples/hello.rice     # show the generated C code
+python3 rice bench bench/fib.rice         # best time of 5 runs
+python3 rice new app --server             # create a starter program
+python3 rice serve my_site 8000           # host a folder of static files
+python3 rice version
+python3 rice help
 ```
 
 ## Servers
@@ -31,10 +31,10 @@ end
 serve(8080, handle)
 ```
 
-Try it with `python3 rich run examples/server.rich`, then open http://127.0.0.1:8080.
+Try it with `python3 rice run examples/server.rice`, then open http://127.0.0.1:8080.
 
-- The server also prints `http://app.namehost.localhost:8080`. It works only on the same device, in browsers that resolve `*.localhost` (such as Chrome). Change `app` with `RICH_NAME=mysite`.
-- Only your own device can connect by default. To allow others on your network, run with `RICH_HOST=0.0.0.0` (for `rich serve`, add `--public`).
+- The server also prints `http://app.namehost.localhost:8080`. It works only on the same device, in browsers that resolve `*.localhost` (such as Chrome). Change `app` with `RICE_NAME=mysite`.
+- Only your own device can connect by default. To allow others on your network, run with `RICE_HOST=0.0.0.0` (for `rice serve`, add `--public`).
 - `serve()` handles GET only, one request at a time, and always answers 200. A panic stops the server.
 - `path` comes from the visitor. Do not pass it to `read_file` as is, or visitors can read your files.
 - This is for learning and small projects, not for the open internet.
@@ -48,7 +48,7 @@ function double(x: int): int
     return x * 2
 end
 
-local p = Player("rich", 0)
+local p = Player("rice", 0)
 for i = 1, 10 do
     p.score += double(i)
 end
@@ -72,7 +72,7 @@ Different from Lua:
 
 Built-ins: `print`, `input`, `tostring`, `int`, `float`, `array(n, value)`, `math.sqrt`, `math.floor`, `math.random`, `sub`, `contains`, `starts_with`, `read_file`, `write_file`, `clock_ms`, `serve`.
 
-Run the tests with `python3 tests/run.py`. A game to try: `python3 rich run examples/guess.rich`.
+Run the tests with `python3 tests/run.py`. A game to try: `python3 rice run examples/guess.rice`.
 
 ## Not there yet
 
@@ -84,12 +84,12 @@ Run the tests with `python3 tests/run.py`. A game to try: `python3 rich run exam
 
 Best of 5 runs on one Linux cloud machine (gcc 13 `-O3` vs `rustc -C opt-level=3`, both with `target-cpu=native`). Sources are in `bench/`.
 
-| Test | Rich | Rust |
+| Test | Rice | Rust |
 |---|---|---|
 | recursive fib(38) | 0.061s | 0.115s |
 | sieve of 50 million | 0.263s | 0.251s |
 
-Results will differ on other machines. Two small tests do not mean Rich is always as fast as Rust.
+Results will differ on other machines. Two small tests do not mean Rice is always as fast as Rust.
 
 ## Credits
 
