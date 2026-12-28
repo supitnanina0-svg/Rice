@@ -1,14 +1,18 @@
+// Sieve of Eratosthenes, odd numbers only.
+// composite[k] stands for the number 2k + 1.
 fn main() {
     let n: usize = 50_000_000;
-    let mut composite = vec![false; n];
-    let mut count = 0;
-    for i in 2..n {
-        if !composite[i] {
+    let half = n / 2;
+    let mut composite = vec![false; half];
+    let mut count = 1; // the prime 2
+    for k in 1..half {
+        let i = 2 * k + 1;
+        if !composite[k] {
             count += 1;
-            let mut j = i * i;
-            while j < n {
-                composite[j] = true;
-                j += i;
+            if i * i < n {
+                for j in (i * i / 2..half).step_by(i) {
+                    composite[j] = true;
+                }
             }
         }
     }

@@ -1,11 +1,17 @@
+-- Sieve of Eratosthenes, odd numbers only.
+-- composite[k] stands for the number 2k + 1.
 local n = 50000000
-local composite = array(n, false)
-local count = 0
-for i = 2, n - 1 do
-    if not composite[i] then
+local half = n // 2
+local composite = array(half, false)
+local count = 1 -- the prime 2
+for k = 2, half do
+    local i = 2 * k - 1
+    if not composite[k] then
         count += 1
-        for j = i * i, n - 1, i do
-            composite[j] = true
+        if i * i < n then
+            for j = (i * i + 1) // 2, half, i do
+                composite[j] = true
+            end
         end
     end
 end
