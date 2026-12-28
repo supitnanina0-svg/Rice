@@ -818,13 +818,46 @@ def native(c, exe):
         os.remove(src)
 
 
+CREDIT = "Made by Claude and name66666666666664"
+INTRO = r"""
+  ____  _      _
+ |  _ \(_) ___| |__
+ | |_) | |/ __| '_ \
+ |  _ <| | (__| | | |
+ |_| \_\_|\___|_| |_|
+
+ Welcome to Rich {version}!
+ {credit}
+
+ Try:  python3 rich new app
+       python3 rich run app.rich
+       python3 rich help
+"""
+
+
+def intro():
+    """Show the welcome screen once, on the first use in a terminal."""
+    if not sys.stderr.isatty():
+        return
+    marker = os.path.join(os.path.expanduser("~"), ".rich_intro")
+    try:
+        with open(marker, "x"):
+            pass
+    except OSError:
+        return  # already shown, or the home folder is not writable
+    print(INTRO.format(version=VERSION, credit=CREDIT), file=sys.stderr, flush=True)
+
+
 def main(argv):
+    intro()
     cmd, args = (argv[0], argv[1:]) if argv else ("help", [])
     if cmd in ("help", "-h", "--help"):
         print(__doc__)
+        print(CREDIT)
         return
     if cmd in ("version", "--version"):
         print("rich", VERSION)
+        print(CREDIT)
         return
     if cmd == "new":
         return new(args)
