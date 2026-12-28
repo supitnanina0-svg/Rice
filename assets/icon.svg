@@ -1,13 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <rect width="128" height="128" rx="28" fill="#1f2a44"/>
-  <path d="M28 66c2-22 18-34 36-34s34 12 36 34z" fill="#ffffff"/>
-  <g fill="#c9d1e3">
-    <ellipse cx="50" cy="52" rx="5" ry="2.5" transform="rotate(-30 50 52)"/>
-    <ellipse cx="67" cy="43" rx="5" ry="2.5" transform="rotate(20 67 43)"/>
-    <ellipse cx="80" cy="56" rx="5" ry="2.5" transform="rotate(-15 80 56)"/>
-    <ellipse cx="62" cy="59" rx="5" ry="2.5" transform="rotate(35 62 59)"/>
+  <rect width="128" height="128" rx="30" fill="#0a0a0a"/>
+  <!-- chopsticks -->
+  <g stroke="#ffffff" stroke-width="4.5" stroke-linecap="round">
+    <path d="M66 52 101 20"/>
+    <path d="M76 56 111 31"/>
   </g>
-  <path d="M20 66h88c0 22-16 36-44 36S20 88 20 66z" fill="#f2b544"/>
-  <path d="M48 100h32v8H48z" fill="#d9952a"/>
-  <path d="M70 14 58 36h10l-6 18 22-28H72l8-12z" fill="#f2b544"/>
+  <!-- rice -->
+  <path d="M29 67c0-11 9-17 17-16 3-9 12-14 20-12 9-2 18 4 20 13 8 0 13 6 13 15z" fill="#ffffff" stroke="#0a0a0a" stroke-width="4" stroke-linejoin="round"/>
+  <g stroke="#0a0a0a" stroke-width="3" stroke-linecap="round">
+    <path d="m46 61 5-3"/>
+    <path d="m61 50 5 2"/>
+    <path d="m68 62 5-2"/>
+    <path d="m83 60 4 3"/>
+  </g>
+  <!-- bowl -->
+  <path d="M21 70h86c-2 21-19 34-43 34S23 91 21 70z" fill="#ffffff"/>
+  <path d="M31 80c10 6 56 6 66 0" fill="none" stroke="#0a0a0a" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M50 102h28l-3 9H53z" fill="#ffffff"/>
 </svg>
