@@ -4,15 +4,43 @@ A small programming language: Rust-like syntax, but simpler, compiled to C and t
 
 ## Usage
 
-Requires Python 3 and gcc or clang.
+Requires Python 3 and gcc or clang (Linux, macOS, or Termux).
 
 ```
-./rich run examples/hello.rich      # compile and run
-./rich build examples/hello.rich    # build a binary
-./rich emit examples/hello.rich     # show the generated C code
+python3 rich run examples/hello.rich      # compile and run
+python3 rich build examples/hello.rich    # build a binary
+python3 rich check examples/hello.rich    # check for errors only
+python3 rich emit examples/hello.rich     # show the generated C code
+python3 rich bench bench/fib.rich         # best time of 5 runs
+python3 rich new app --server             # create a starter program
+python3 rich serve my_site 8000           # host a folder of static files
+python3 rich version
+python3 rich help
 ```
 
-## The language (v0.1)
+## Servers
+
+```
+fn handle(path: str) -> str {
+    if path == "/" {
+        return "<h1>Hello</h1>"
+    }
+    return "not found: " + path
+}
+
+fn main() {
+    serve(8080, handle)
+}
+```
+
+Try it with `python3 rich run examples/server.rich`, then open http://127.0.0.1:8080.
+
+- Only your own device can connect by default. To allow others on your network, run with `RICH_HOST=0.0.0.0` (for `rich serve`, add `--public`).
+- `serve()` handles GET only, one request at a time, and always answers 200. A panic stops the server.
+- `path` comes from the visitor. Do not pass it to `read_file` as is, or visitors can read your files.
+- This is for learning and small projects, not for the open internet.
+
+## The language (v0.2)
 
 ```
 struct Player { name: str, score: int }
@@ -35,14 +63,14 @@ fn main() {
 - Types: `int` (64-bit), `float`, `bool`, `str`, `[T]`, structs
 - Variable types are inferred; every `let` is mutable
 - `if` / `else`, `while`, `for i in a..b`, `break`, `continue`
-- Built-ins: `print`, `len`, `int`, `float`, `sqrt`
+- Built-ins: `print`, `len`, `int`, `float`, `sqrt`, `str`, `input`, `contains`, `starts_with`, `read_file`, `write_file`, `serve`\n- Join strings with `+`
 - Array bounds and division by zero are checked at runtime
 - Semicolons are optional
 
 ## Not there yet
 
-- Array memory is never freed (no free/GC)
-- No string concatenation, modules, enums, or methods
+- Memory is only freed after each server request (no general free/GC)
+- No modules, enums, or methods
 - No borrow checker: arrays are shared by reference
 
 ## Benchmarks

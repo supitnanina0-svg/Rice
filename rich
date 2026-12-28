@@ -1,8 +1,21 @@
 #!/usr/bin/env python3
-"""Rich v0.1 compiler: .rich -> C -> native binary.
-usage: rich run file.rich | rich build file.rich [-o out] | rich emit file.rich
+"""Rich v0.2 compiler: .rich -> C -> native binary.
+
+usage:
+  rich run <file.rich>              compile and run
+  rich build <file.rich> [-o out]   build a binary
+  rich check <file.rich>            check for errors only
+  rich emit <file.rich>             print the generated C
+  rich bench <file.rich>            run 5 times, show the best time
+  rich new <name> [--server]        create a starter program
+  rich serve [folder] [port] [--public]
+                                    host a folder of static files
+  rich version
+  rich help
 """
-import os, re, shutil, subprocess, sys, tempfile
+import functools, http.server, os, re, shutil, subprocess, sys, tempfile, time
+
+VERSION = "0.2"
 
 
 class RichError(Exception):
@@ -206,10 +219,145 @@ PRELUDE = r"""#include <stdio.h>
 #include <stdbool.h>
 #include <string.h>
 #include <math.h>
+#include <signal.h>
+#include <unistd.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 static void rich_panic(int line, const char *msg) {
     fflush(stdout);
     fprintf(stderr, "rich panic (line %d): %s\n", line, msg);
     exit(1);
+}
+/* every runtime allocation is tracked, so serve() can free them after each request */
+static void **rich_mem;
+static size_t rich_used, rich_cap;
+static void *rich_alloc(size_t n, int line) {
+    if (rich_used == rich_cap) {
+        rich_cap = rich_cap ? rich_cap * 2 : 64;
+        rich_mem = realloc(rich_mem, rich_cap * sizeof *rich_mem);
+        if (!rich_mem) rich_panic(line, "out of memory");
+    }
+    void *p = malloc(n ? n : 1);
+    if (!p) rich_panic(line, "out of memory");
+    return rich_mem[rich_used++] = p;
+}
+static void rich_release(size_t mark) {
+    while (rich_used > mark) free(rich_mem[--rich_used]);
+}
+static const char *rich_cat(const char *a, const char *b) {
+    size_t x = strlen(a), y = strlen(b);
+    char *r = rich_alloc(x + y + 1, 0);
+    memcpy(r, a, x);
+    memcpy(r + x, b, y + 1);
+    return r;
+}
+static const char *rich_str_int(int64_t v) {
+    char *r = rich_alloc(32, 0);
+    snprintf(r, 32, "%lld", (long long)v);
+    return r;
+}
+static const char *rich_str_float(double v) {
+    char *r = rich_alloc(32, 0);
+    snprintf(r, 32, "%.10g", v);
+    return r;
+}
+static const char *rich_str_bool(bool v) { return v ? "true" : "false"; }
+static bool rich_contains(const char *a, const char *b) { return strstr(a, b) != NULL; }
+static bool rich_starts_with(const char *a, const char *b) { return strncmp(a, b, strlen(b)) == 0; }
+static const char *rich_input(const char *prompt) {
+    fputs(prompt, stdout);
+    fflush(stdout);
+    size_t len = 0, cap = 64;
+    char *buf = malloc(cap);
+    int ch;
+    while (buf && (ch = getchar()) != EOF && ch != '\n') {
+        if (len + 1 == cap) buf = realloc(buf, cap *= 2);
+        if (buf) buf[len++] = (char)ch;
+    }
+    if (!buf) rich_panic(0, "out of memory");
+    buf[len] = 0;
+    const char *r = rich_cat(buf, "");
+    free(buf);
+    return r;
+}
+static const char *rich_read_file(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return "";
+    long n = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    if (n < 0 || n > 64L * 1024 * 1024) { fclose(f); return ""; }
+    rewind(f);
+    char *r = rich_alloc((size_t)n + 1, 0);
+    r[fread(r, 1, (size_t)n, f)] = 0;
+    fclose(f);
+    return r;
+}
+static bool rich_write_file(const char *path, const char *text) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return false;
+    bool ok = fputs(text, f) >= 0;
+    return fclose(f) == 0 && ok;
+}
+static void rich_send(int fd, const char *p, size_t n) {
+    while (n) {
+        ssize_t w = send(fd, p, n, 0);
+        if (w <= 0) return;
+        p += w;
+        n -= (size_t)w;
+    }
+}
+static void rich_serve(int64_t port, const char *(*handler)(const char *), int line) {
+    if (port < 1 || port > 65535) rich_panic(line, "bad port");
+    signal(SIGPIPE, SIG_IGN);
+    int s = socket(AF_INET, SOCK_STREAM, 0), yes = 1;
+    if (s < 0) rich_panic(line, "cannot open socket");
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+    const char *host = getenv("RICH_HOST");
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, host ? host : "127.0.0.1", &addr.sin_addr) != 1)
+        rich_panic(line, "bad RICH_HOST");
+    if (bind(s, (struct sockaddr *)&addr, sizeof addr) || listen(s, 64))
+        rich_panic(line, "cannot listen (is the port already in use?)");
+    printf("serving on http://%s:%d  (Ctrl+C to stop)\n", host ? host : "127.0.0.1", (int)port);
+    fflush(stdout);
+    for (;;) {
+        int c = accept(s, NULL, NULL);
+        if (c < 0) continue;
+        struct timeval tv = {5, 0};
+        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+        char req[8192];
+        size_t got = 0;
+        req[0] = 0;
+        while (got < sizeof req - 1 && !strstr(req, "\r\n\r\n")) {
+            ssize_t r = recv(c, req + got, sizeof req - 1 - got, 0);
+            if (r <= 0) break;
+            got += (size_t)r;
+            req[got] = 0;
+        }
+        char path[2048];
+        if (sscanf(req, "GET %2047s", path) == 1) {
+            size_t mark = rich_used;
+            const char *body = handler(path);
+            char head[256];
+            int n = snprintf(head, sizeof head,
+                "HTTP/1.1 200 OK\r\nContent-Type: %s; charset=utf-8\r\n"
+                "Content-Length: %zu\r\nConnection: close\r\n\r\n",
+                body[0] == '<' ? "text/html" : "text/plain", strlen(body));
+            rich_send(c, head, (size_t)n);
+            rich_send(c, body, strlen(body));
+            rich_release(mark);
+            fflush(stdout);
+        } else if (got) {
+            const char *no = "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            rich_send(c, no, strlen(no));
+        }
+        close(c);
+    }
 }
 static inline int64_t rich_div(int64_t a, int64_t b, int line) {
     if (b == 0) rich_panic(line, "division by zero");
@@ -221,7 +369,15 @@ static inline int64_t rich_mod(int64_t a, int64_t b, int line) {
 }
 """
 BASE = {"int": "int64_t", "float": "double", "bool": "bool", "str": "const char *", "void": "void"}
-BUILTINS = {"print", "len", "int", "float", "sqrt"}
+# name -> (argument types, return type)
+SIMPLE = {
+    "contains": (["str", "str"], "bool"),
+    "starts_with": (["str", "str"], "bool"),
+    "input": (["str"], "str"),
+    "read_file": (["str"], "str"),
+    "write_file": (["str", "str"], "bool"),
+}
+BUILTINS = {"print", "len", "int", "float", "sqrt", "str", "serve", *SIMPLE}
 
 
 class Compiler:
@@ -308,6 +464,8 @@ class Compiler:
                 if a not in ("int", "float", "bool"):
                     raise RichError(line, f"cannot compare {a}")
                 return "bool", f"({x} {op} {y})"
+            if a == "str" and op == "+":
+                return "str", f"rich_cat({x}, {y})"
             if a not in ("int", "float"):
                 raise RichError(line, f"cannot use '{op}' on {a}")
             if op in ("<", ">", "<=", ">="):
@@ -338,15 +496,35 @@ class Compiler:
         return self.call(line, e[2], e[3])
 
     def call(self, line, name, args):
+        if name == "serve":
+            if len(args) != 2 or args[1][0] != "var" or args[1][2] not in self.funcs:
+                raise RichError(line, "use serve(port, handler_function)")
+            port, c = self.expr(args[0])
+            self.expect("int", port, line)
+            f = self.funcs[args[1][2]]
+            if [t for _, t in f[1]] != ["str"] or f[2] != "str":
+                raise RichError(line, "handler must be fn name(path: str) -> str")
+            return "void", f"rich_serve({c}, r_{f[0]}, {line})"
         vals = [self.expr(a) for a in args]
         if name == "print":
             raise RichError(line, "print cannot be used as a value")
+        if name in SIMPLE:
+            want, ret = SIMPLE[name]
+            if [t for t, _ in vals] != want:
+                raise RichError(line, f"{name}() takes ({', '.join(want)})")
+            return ret, f"rich_{name}({', '.join(c for _, c in vals)})"
         if name in BUILTINS:
             if len(vals) != 1:
                 raise RichError(line, f"{name}() takes 1 argument")
             ty, c = vals[0]
             if name == "len" and ty.startswith("["):
                 return "int", f"({c}).len"
+            if name == "len" and ty == "str":
+                return "int", f"(int64_t)strlen({c})"
+            if name == "str" and ty in ("int", "float", "bool"):
+                return "str", f"rich_str_{ty}({c})"
+            if name == "str" and ty == "str":
+                return "str", c
             if name in ("int", "float") and ty in ("int", "float"):
                 return name, f"(({BASE[name]})({c}))"
             if name == "sqrt" and ty == "float":
@@ -494,8 +672,7 @@ class Compiler:
             elem = self.ctype(ty[1:-1], 0)
             decls.append(f"""static A{i} A{i}_new(int64_t n, {elem} v, int line) {{
     if (n < 0 || (uint64_t)n > SIZE_MAX / sizeof({elem})) rich_panic(line, "bad array size");
-    A{i} a = {{ malloc(n ? (size_t)n * sizeof({elem}) : 1), n }};
-    if (!a.data) rich_panic(line, "out of memory");
+    A{i} a = {{ rich_alloc((size_t)n * sizeof({elem}), line), n }};
     for (int64_t i = 0; i < n; i++) a.data[i] = v;
     return a;
 }}
@@ -507,38 +684,129 @@ static inline {elem} *A{i}_at(A{i} a, int64_t i, int line) {{
                           "int main(void) { r_main(); return 0; }", ""])
 
 
-def main(argv):
-    if len(argv) < 2 or argv[0] not in ("run", "build", "emit"):
-        sys.exit(__doc__)
-    cmd, path = argv[0], argv[1]
+HELLO = '''fn main() {
+    let name = input("who are you? ")
+    print("hello " + name)
+}
+'''
+SERVER = '''fn handle(path: str) -> str {
+    if path == "/" {
+        return "<h1>Hello from Rich</h1><a href='/about'>about</a>"
+    }
+    if path == "/about" {
+        return "<p>This server is written in Rich.</p>"
+    }
+    return "not found: " + path
+}
+
+fn main() {
+    serve(8080, handle)
+}
+'''
+
+
+def new(args):
+    names = [a for a in args if a != "--server"]
+    if len(names) != 1:
+        sys.exit("usage: rich new <name> [--server]")
+    path = names[0] if names[0].endswith(".rich") else names[0] + ".rich"
+    try:
+        with open(path, "x", encoding="utf-8") as fh:
+            fh.write(SERVER if "--server" in args else HELLO)
+    except OSError as err:
+        sys.exit(str(err))
+    print(f"created {path}")
+
+
+def serve(args):
+    host = "0.0.0.0" if "--public" in args else "127.0.0.1"
+    rest = [a for a in args if a != "--public"]
+    folder = rest[0] if rest else "."
+    port = rest[1] if len(rest) > 1 else "8000"
+    if not os.path.isdir(folder) or not port.isdigit() or not 0 < int(port) < 65536:
+        sys.exit("usage: rich serve [folder] [port] [--public]")
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder)
+    try:
+        with http.server.ThreadingHTTPServer((host, int(port)), handler) as srv:
+            print(f"serving {folder} on http://{host}:{port}  (Ctrl+C to stop)", flush=True)
+            srv.serve_forever()
+    except OSError as err:
+        sys.exit(str(err))
+
+
+def compile_file(path):
     try:
         with open(path, encoding="utf-8") as fh:
-            c = Compiler(*Parser(lex(fh.read())).program()).compile()
+            return Compiler(*Parser(lex(fh.read())).program()).compile()
     except (RichError, OSError) as err:
         sys.exit(f"{path}: {err}")
-    if cmd == "emit":
-        print(c)
-        return
+
+
+def native(c, exe):
     cc = os.environ.get("CC") or shutil.which("gcc") or shutil.which("clang")
     if not cc:
         sys.exit("rich needs gcc or clang")
-    with tempfile.TemporaryDirectory() as tmp:
-        src = os.path.join(tmp, "out.c")
-        with open(src, "w", encoding="utf-8") as fh:
-            fh.write(c)
-        if cmd == "run":
-            exe = os.path.join(tmp, "out")
-        elif "-o" in argv[2:-1]:
-            exe = argv[argv.index("-o") + 1]
-        else:
-            exe = os.path.splitext(path)[0]
-            if exe == path:
-                exe += ".out"
-        if subprocess.call([cc, "-O3", "-march=native", "-fwrapv", "-w", src, "-o", exe, "-lm"]):
+    src = exe + ".c.tmp"
+    with open(src, "w", encoding="utf-8") as fh:
+        fh.write(c)
+    try:
+        if subprocess.call([cc, "-O3", "-march=native", "-fwrapv", "-w", "-x", "c", src,
+                            "-x", "none", "-o", exe, "-lm"]):
             sys.exit("C compiler failed (this is a Rich bug)")
-        if cmd == "run":
-            sys.exit(subprocess.call([exe]))
+    finally:
+        os.remove(src)
+
+
+def main(argv):
+    cmd, args = (argv[0], argv[1:]) if argv else ("help", [])
+    if cmd in ("help", "-h", "--help"):
+        print(__doc__)
+        return
+    if cmd in ("version", "--version"):
+        print("rich", VERSION)
+        return
+    if cmd == "new":
+        return new(args)
+    if cmd == "serve":
+        return serve(args)
+    if cmd not in ("run", "build", "check", "emit", "bench") or not args:
+        sys.exit(__doc__)
+    path = args[0]
+    c = compile_file(path)
+    if cmd == "check":
+        print("ok")
+        return
+    if cmd == "emit":
+        print(c)
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        if cmd == "build":
+            if "-o" in args[1:-1]:
+                exe = args[args.index("-o") + 1]
+            else:
+                exe = os.path.splitext(path)[0]
+                if exe == path:
+                    exe += ".out"
+        else:
+            exe = os.path.join(tmp, "out")
+        native(c, exe)
+        try:
+            if cmd == "run":
+                sys.exit(subprocess.call([exe]))
+            if cmd == "bench":
+                times = []
+                for _ in range(5):
+                    start = time.perf_counter()
+                    if subprocess.call([exe], stdout=subprocess.DEVNULL):
+                        sys.exit("program failed")
+                    times.append(time.perf_counter() - start)
+                print(f"best of 5: {min(times):.3f}s")
+        except KeyboardInterrupt:
+            sys.exit(130)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    except KeyboardInterrupt:
+        sys.exit(130)
