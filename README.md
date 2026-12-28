@@ -82,12 +82,12 @@ Run the tests with `python3 tests/run.py`. A game to try: `python3 rice run exam
 
 ## Benchmarks
 
-Best of 5 runs on one Linux cloud machine (gcc 13 `-O3` vs `rustc -C opt-level=3`, both with `target-cpu=native`). Sources are in `bench/`.
+Best time on one Linux cloud machine (gcc 13 `-O3` vs `rustc -C opt-level=3`, both with `target-cpu=native`). Sources are in `bench/`. The fib row is best of 5 runs, the sieve row best of 15.
 
 | Test | Rice | Rust |
 |---|---|---|
 | recursive fib(38) | 0.061s | 0.115s |
-| sieve of 50 million | 0.263s | 0.251s |
+| sieve of 50 million (odd numbers only) | 0.138s | 0.134s |
 
 Results will differ on other machines. Two small tests do not mean Rice is always as fast as Rust.
 
