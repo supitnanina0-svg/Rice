@@ -1,6 +1,6 @@
 # Rich
 
-A small programming language: Rust-like syntax, but simpler, compiled to C and then to native code.
+A small programming language: Lua-style syntax with types, compiled to C and then to native code.
 
 ## Usage
 
@@ -21,16 +21,14 @@ python3 rich help
 ## Servers
 
 ```
-fn handle(path: str) -> str {
-    if path == "/" {
+function handle(path: string): string
+    if path == "/" then
         return "<h1>Hello</h1>"
-    }
-    return "not found: " + path
-}
+    end
+    return "not found: " .. path
+end
 
-fn main() {
-    serve(8080, handle)
-}
+serve(8080, handle)
 ```
 
 Try it with `python3 rich run examples/server.rich`, then open http://127.0.0.1:8080.
@@ -41,32 +39,38 @@ Try it with `python3 rich run examples/server.rich`, then open http://127.0.0.1:
 - `path` comes from the visitor. Do not pass it to `read_file` as is, or visitors can read your files.
 - This is for learning and small projects, not for the open internet.
 
-## The language (v0.3)
+## The language (v0.4)
 
 ```
-struct Player { name: str, score: int }
+type Player = { name: string, score: int }
 
-fn double(x: int) -> int {
+function double(x: int): int
     return x * 2
-}
+end
 
-fn main() {
-    let p = Player("rich", 0)
-    for i in 0..10 {
-        p.score += double(i)
-    }
-    let a = [0; 5]          // array: initial value; length
-    a[0] = len(a)
-    print(p.name, p.score, a[0])
-}
+local p = Player("rich", 0)
+for i = 1, 10 do
+    p.score += double(i)
+end
+
+local list = {3, 1, 2}
+for i, x in ipairs(list) do
+    print(i, x)
+end
+print(p.name .. " has " .. p.score, #list)
 ```
 
-- Types: `int` (64-bit), `float`, `bool`, `str`, `[T]`, structs
-- Variable types are inferred; every `let` is mutable
-- `if` / `else`, `while`, `for i in a..b`, `for x in array`, `break`, `continue`
-- Built-ins: `print`, `len`, `int`, `float`, `sqrt`, `str`, `input`, `contains`, `starts_with`, `read_file`, `write_file`, `serve`, `substr`, `to_int`, `random`, `clock_ms`\n- Join strings with `+`
-- Array bounds and division by zero are checked at runtime
-- Semicolons are optional
+Like Lua: `local`, `function`/`end`, `if`/`elseif`, `while`, `for i = a, b, step`, `and`/`or`/`not`, `~=`, `..`, `#`, `//`, `^`, arrays start at 1.
+
+Different from Lua:
+
+- Types are fixed. Function parameters and return values need types (`int`, `float`, `string`, `bool`, `{T}`, your own `type`).
+- No tables with keys, `nil`, closures, metatables, or multiple returns. Existing Lua programs will not run.
+- Functions cannot see the top-level `local` variables; pass them as arguments.
+- Arrays have a fixed size.
+- Extras: `continue`, `+=` `-=` `*=` `/=`.
+
+Built-ins: `print`, `input`, `tostring`, `int`, `float`, `array(n, value)`, `math.sqrt`, `math.floor`, `math.random`, `sub`, `contains`, `starts_with`, `read_file`, `write_file`, `clock_ms`, `serve`.
 
 Run the tests with `python3 tests/run.py`. A game to try: `python3 rich run examples/guess.rich`.
 
@@ -82,8 +86,8 @@ Best of 5 runs on one Linux cloud machine (gcc 13 `-O3` vs `rustc -C opt-level=3
 
 | Test | Rich | Rust |
 |---|---|---|
-| recursive fib(38) | 0.072s | 0.133s |
-| sieve of 50 million | 0.309s | 0.289s |
+| recursive fib(38) | 0.061s | 0.115s |
+| sieve of 50 million | 0.263s | 0.251s |
 
 Results will differ on other machines. Two small tests do not mean Rich is always as fast as Rust.
 
