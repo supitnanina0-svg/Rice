@@ -86,3 +86,7 @@ Best of 5 runs on one Linux cloud machine (gcc 13 `-O3` vs `rustc -C opt-level=3
 | sieve of 50 million | 0.309s | 0.289s |
 
 Results will differ on other machines. Two small tests do not mean Rich is always as fast as Rust.
+
+## Credits
+
+Made by Claude and name66666666666664.
