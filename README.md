@@ -35,6 +35,7 @@ fn main() {
 
 Try it with `python3 rich run examples/server.rich`, then open http://127.0.0.1:8080.
 
+- The server also prints `http://app.namehost.localhost:8080`. It works only on the same device, in browsers that resolve `*.localhost` (such as Chrome). Change `app` with `RICH_NAME=mysite`.
 - Only your own device can connect by default. To allow others on your network, run with `RICH_HOST=0.0.0.0` (for `rich serve`, add `--public`).
 - `serve()` handles GET only, one request at a time, and always answers 200. A panic stops the server.
 - `path` comes from the visitor. Do not pass it to `read_file` as is, or visitors can read your files.

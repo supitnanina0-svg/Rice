@@ -323,6 +323,8 @@ static void rich_serve(int64_t port, const char *(*handler)(const char *), int l
     if (bind(s, (struct sockaddr *)&addr, sizeof addr) || listen(s, 64))
         rich_panic(line, "cannot listen (is the port already in use?)");
     printf("serving on http://%s:%d  (Ctrl+C to stop)\n", host ? host : "127.0.0.1", (int)port);
+    const char *name = getenv("RICH_NAME");
+    printf("on this device: http://%s.namehost.localhost:%d\n", name && *name ? name : "app", (int)port);
     fflush(stdout);
     for (;;) {
         int c = accept(s, NULL, NULL);
@@ -728,7 +730,9 @@ def serve(args):
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder)
     try:
         with http.server.ThreadingHTTPServer((host, int(port)), handler) as srv:
-            print(f"serving {folder} on http://{host}:{port}  (Ctrl+C to stop)", flush=True)
+            print(f"serving {folder} on http://{host}:{port}  (Ctrl+C to stop)")
+            name = os.environ.get("RICH_NAME") or "app"
+            print(f"on this device: http://{name}.namehost.localhost:{port}", flush=True)
             srv.serve_forever()
     except OSError as err:
         sys.exit(str(err))
