@@ -178,6 +178,8 @@ python3 rice chat yourname --room abc   # another room
 
 The chat is public: anyone who knows the room name can read and post, names are not verified, and there are no moderators. Messages go through the free service [ntfy.sh](https://ntfy.sh), which keeps them for about 12 hours by default, logs IP addresses, and limits how many you can send. Do not share personal information.
 
+Auto mod censors common English and Indonesian swear words, hides links, emails and long numbers, and limits spam. `/mute <name>` hides someone for you. It runs inside each copy of Rice, so it can be dodged: someone can change the code or post to ntfy.sh directly, and it will miss some words.
+
 ## Credits
 
 Made by Claude and name66666666666664.
