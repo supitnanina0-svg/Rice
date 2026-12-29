@@ -937,19 +937,59 @@ def clean(text, limit):
     return "".join(ch for ch in str(text) if ch.isprintable())[:limit].strip()
 
 
-def show_message(raw, me):
+BAD_WORDS = ["fuck", "fucking", "shit", "bitch", "asshole", "bastard", "dick", "cunt",
+             "anjing", "anjg", "bangsat", "kontol", "memek", "ngentot", "goblok", "tolol", "bajingan"]
+BAD = re.compile(r"\b(?:" + "|".join("".join(c + "+" for c in w) for w in BAD_WORDS) + r")\b")
+LEET = str.maketrans("013457@$", "oieastas")
+PRIVATE = [
+    ("link", re.compile(r"(?i)(?:https?://|www\.)\S+|\b[a-z0-9-]+\.(?:com|net|org|io|gg|id|me|xyz|app)\b\S*")),
+    ("email", re.compile(r"\S+@\S+\.\S+")),
+    ("number", re.compile(r"\+?\d(?:[ .()-]?\d){7,}")),
+]
+
+
+def censor(text):
+    """Replace bad words with *** and hide emails, links and long numbers."""
+    for label, pattern in (PRIVATE[1], PRIVATE[0], PRIVATE[2]):
+        text = pattern.sub(f"[{label} hidden]", text)
+    plain = "".join(c.lower() if len(c.lower()) == 1 else c for c in text).translate(LEET)
+    out = list(text)
+    for m in BAD.finditer(plain):
+        out[m.start():m.end()] = "*" * (m.end() - m.start())
+    return "".join(out)
+
+
+class Spam:
+    """Allows 5 messages per 10 seconds, and the same text twice per 30 seconds."""
+
+    def __init__(self):
+        self.seen = {}
+
+    def ok(self, who, text, now):
+        past = [(t, x) for t, x in self.seen.get(who, []) if now - t < 30]
+        fast = sum(now - t < 10 for t, _ in past) >= 5
+        repeat = sum(x == text.lower() for _, x in past) >= 2
+        if not (fast or repeat):
+            past.append((now, text.lower()))
+        self.seen[who] = past
+        return not (fast or repeat)
+
+
+def show_message(raw, me, spam, muted, now):
     try:
         msg = json.loads(raw)
         name, text = clean(msg["n"], 20), clean(msg["t"], 300)
         sender = msg.get("s")
     except (ValueError, KeyError, TypeError, AttributeError):
         return  # not a Rice chat message
-    if name and text and sender != me:
-        print(f"<{name}> {text}", flush=True)
+    if name and text and sender != me and name.lower() not in muted:
+        if spam.ok(str(sender), text, now):
+            print(f"<{censor(name)}> {censor(text)}", flush=True)
 
 
-def listen(url, me, stop):
+def listen(url, me, stop, muted):
     since = "10m"
+    spam = Spam()
     while not stop.is_set():
         try:
             with urllib.request.urlopen(f"{url}/json?since={since}", timeout=90) as stream:
@@ -957,7 +997,9 @@ def listen(url, me, stop):
                     event = json.loads(line)
                     if event.get("event") == "message":
                         since = urllib.parse.quote(str(event["id"]))
-                        show_message(event.get("message", ""), me)
+                        now = event.get("time")
+                        now = now if isinstance(now, (int, float)) else time.time()
+                        show_message(event.get("message", ""), me, spam, muted, now)
         except (OSError, ValueError, KeyError):
             pass
         stop.wait(3)
@@ -978,8 +1020,11 @@ def chat(args):
     print(f"Rice chat, room '{room}'. Type a message and press Enter. /quit to leave.\n"
           "PUBLIC: anyone can read and post, and names are not verified.\n"
           "Messages go through ntfy.sh. Never share your real name, address, phone, or passwords.")
-    stop = threading.Event()
-    threading.Thread(target=listen, args=(url, me, stop), daemon=True).start()
+    if censor(name) != name:
+        sys.exit("pick another nickname")
+    print("Auto mod is on. /mute <name> and /unmute <name> work for you only.")
+    stop, muted, spam = threading.Event(), set(), Spam()
+    threading.Thread(target=listen, args=(url, me, stop, muted), daemon=True).start()
     try:
         while True:
             text = clean(input(), 300)
@@ -987,6 +1032,18 @@ def chat(args):
                 break
             if not text:
                 continue
+            command, _, who = text.partition(" ")
+            if command in ("/mute", "/unmute"):
+                (muted.add if command == "/mute" else muted.discard)(who.strip().lower())
+                print(f"({command[1:]}d {who.strip()})")
+                continue
+            if any(pattern.search(text) for _, pattern in PRIVATE):
+                print("(auto mod: not sent, no links, emails, or phone numbers)")
+                continue
+            if not spam.ok(me, text, time.time()):
+                print("(auto mod: not sent, slow down and do not repeat)")
+                continue
+            text = censor(text)
             body = json.dumps({"n": name, "t": text, "s": me}).encode()
             try:
                 urllib.request.urlopen(urllib.request.Request(url, data=body), timeout=10).close()
